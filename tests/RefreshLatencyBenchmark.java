@@ -34,5 +34,12 @@ public class RefreshLatencyBenchmark {
   catch(NoSuchMethodException e){Repository.refresh(ctx,progress);}
   if(selectedAt[0]<0)throw new AssertionError("selected week not shown");
   System.out.println("Selected week visible after "+selectedAt[0]+"ms; full refresh "+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+"ms (simulated 1000ms slow file)");
+  android.util.AtomicFile.scheduleWrites.set(0);
+  int[] events={0};
+  Repository.Snapshot unchanged=Repository.refresh(ctx,selected,s->events[0]++,null);
+  int writes=android.util.AtomicFile.scheduleWrites.get();
+  System.out.println("Unchanged refresh: "+writes+" schedule writes, "+events[0]+" intermediate UI callbacks");
+  if(args.length==0 && (writes!=1 || events[0]!=0 || unchanged.weeks.size()!=weeks.size() || !"Изменений нет".equals(unchanged.syncMessage)))
+   throw new AssertionError("unchanged refresh should only persist the final check, with all weeks retained");
  }
 }

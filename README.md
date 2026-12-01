@@ -11,7 +11,7 @@
 - Вкладка «Преподаватели»: плашки с именами, прокрутка списка и поиск по фамилии. По нажатию открывается расписание преподавателя со всеми группами, предметами и кабинетами. Возврат сохраняет поиск и позицию списка.
 - Вкладка «Звонки»: оригинальное изображение с сайта целиком помещается в доступную область. По нажатию открывается на весь экран.
 - Кнопки обновления, настроек, закрытия, навигации по неделям, возврата к списку и «Сегодня» используют скруглённую форму, тематические цвета, контурные значки и эффект нажатия без стандартных серых рамок Android.
-- Светлая и тёмная темы; режим «Авто» следует теме телефона. Выбор сохраняется между запусками. В настройках также находятся подпись «разработчик - expat» и контакт «Telegram разработчика», открывающий https://t.me/expat2159. Ссылка на GitHub из настроек убрана.
+- Светлая и тёмная темы; режим «Авто» следует теме телефона. Выбор сохраняется между запусками. В настройках также находятся подпись «разработчик - expat» и контакт «Telegram разработчика», открывающий https://t.me/endlessfacepalmss. Ссылка на GitHub из настроек убрана.
 - Расписание выбранного дня отображается компактной таблицей без вертикальной прокрутки. Нажатия на пары не открывают дополнительных окон.
 
 Приложение написано на **Java**, интерфейс использует стандартные компоненты Android. Скрипт сборки — Python. Минимальная версия Android — **8.0 (API 26)**, целевая — Android 15 (API 35). Сервисы Google, аккаунт и собственный сервер не нужны.
@@ -64,7 +64,7 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`.
 python3 build-apk.py --sdk /path/to/android-sdk --ecj /path/to/ecj-3.38.0.jar
 ```
 
-APK: `dist/3SA2-raspisanie-1.30.apk`. Скрипт компилирует приложение, упаковывает ресурсы и проверяет подпись. Ключ подписи в репозиторий не включён: самостоятельная сборка получит другую подпись. Каталоги сборки, APK, локальные настройки и ключи исключены из Git.
+APK: `dist/3SA2-raspisanie-1.31.apk`. Скрипт компилирует приложение, упаковывает ресурсы и проверяет подпись. Ключ подписи в репозиторий не включён: самостоятельная сборка получит другую подпись. Каталоги сборки, APK, локальные настройки и ключи исключены из Git.
 
 Jsoup 1.18.3 включён в `app/libs`. Его лицензия MIT присутствует внутри JAR и в `app/src/main/assets/jsoup-LICENSE.txt`.
 
@@ -100,7 +100,7 @@ mkdir -p build/repository-tests
 javac -encoding UTF-8 -cp app/libs/jsoup-1.18.3.jar -d build/repository-tests \
   tests/android-fakes/android/content/Context.java tests/android-fakes/android/util/AtomicFile.java \
   tests/android-fakes/android/graphics/BitmapFactory.java tests/android-fakes/ru/mkeiit/schedule/CachedNetwork.java \
-  app/src/main/java/ru/mkeiit/schedule/{Timetable,Bells,Teachers,ConditionalHttpCache,RefreshOrder,Repository,TeacherRepository}.java \
+  app/src/main/java/ru/mkeiit/schedule/{Timetable,Bells,Teachers,ConditionalHttpCache,RefreshOrder,Repository,TeacherRepository,LatestTeacherLoad}.java \
   tests/RepositoryConcurrencyTest.java tests/RefreshLatencyBenchmark.java
 java -cp build/repository-tests:app/libs/jsoup-1.18.3.jar ru.mkeiit.schedule.RepositoryConcurrencyTest
 java -cp build/repository-tests:app/libs/jsoup-1.18.3.jar ru.mkeiit.schedule.RefreshLatencyBenchmark

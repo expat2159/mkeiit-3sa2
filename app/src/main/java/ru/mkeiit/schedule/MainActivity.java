@@ -22,11 +22,13 @@ public class MainActivity extends Activity {
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private Repository.Snapshot data=new Repository.Snapshot();
     private final ExecutorService teacherIo=Executors.newSingleThreadExecutor();
+    private final LatestTeacherLoad teacherLoads=new LatestTeacherLoad();
+    private final ExecutorService imageIo=Executors.newSingleThreadExecutor();
     private Teachers.State teacherData=new Teachers.State();
     private String selectedTeacherId,teacherQuery="",teacherProblem="";
     private LocalDate teacherDay=LocalDate.now(ZoneId.of("Europe/Moscow")),teacherStrip;
-    private ScrollView teacherScroll;
-    private int teacherScrollY;
+    private ListView teacherList;
+    private int teacherListPosition,teacherListOffset;
     private long teacherRequest;
     private boolean teacherLoading,teacherCacheLoaded,groupCacheLoaded,restoreTeacherPending;
 
@@ -43,11 +45,12 @@ public class MainActivity extends Activity {
     private final Runnable clearNotice=()->{syncNotice="";renderStatus();};
     private String error="";
     private Bitmap bellsBitmap;
-    private long bitmapChecked=-1;
+    private Bells.Image bitmapSource,decodingSource;
     private int ink,muted,blue;
     private AppColors colors;
     private Dialog settingsDialog;
-    private static final String DEVELOPER_TELEGRAM="https://t.me/expat2159";
+    private static final String DEVELOPER_TELEGRAM_USERNAME="endlessfacepalmss";
+    private static final String DEVELOPER_TELEGRAM="https://t.me/"+DEVELOPER_TELEGRAM_USERNAME;
     private static final Locale RU=new Locale("ru");
     private int dp(float n){return (int)(getResources().getDisplayMetrics().density*n+.5f);}
     private LocalDate today(){return LocalDate.now(ZoneId.of("Europe/Moscow"));}
@@ -58,7 +61,7 @@ public class MainActivity extends Activity {
         applyPalette();
         subgroup=getPreferences(0).getInt("subgroup",0);
         if(state!=null){selectedDay=LocalDate.parse(state.getString("selectedDay",today().toString()));selectedTab=state.getInt("selectedTab",0);if(state.containsKey("stripStart"))stripStart=LocalDate.parse(state.getString("stripStart"));}
-        if(state!=null){selectedTeacherId=state.getString("teacherId");teacherQuery=state.getString("teacherQuery","");teacherScrollY=state.getInt("teacherScrollY",0);teacherDay=LocalDate.parse(state.getString("teacherDay",today().toString()));if(state.containsKey("teacherStrip"))teacherStrip=LocalDate.parse(state.getString("teacherStrip"));}
+        if(state!=null){selectedTeacherId=state.getString("teacherId");teacherQuery=state.getString("teacherQuery","");teacherListPosition=state.getInt("teacherListPosition",0);teacherListOffset=state.getInt("teacherListOffset",0);teacherDay=LocalDate.parse(state.getString("teacherDay",today().toString()));if(state.containsKey("teacherStrip"))teacherStrip=LocalDate.parse(state.getString("teacherStrip"));}
         buildContent();DailyJob.schedule(this);
         if(state!=null && state.getBoolean("showSettings",false))root.post(()->{if(!isDestroyed())settings();});
         restoreTeacherPending=selectedTeacherId!=null;
@@ -74,7 +77,7 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(colors.dark?barFlags & ~lightBars:barFlags | lightBars);
     }
     private void buildContent(){
-        if(teacherScroll!=null && teacherScroll.getParent()!=null)teacherScrollY=teacherScroll.getScrollY();
+        rememberTeacherListPosition();
         root=column();root.setPadding(dp(12),dp(8),dp(12),dp(4));root.setBackgroundColor(colors.background);
         root.setOnApplyWindowInsetsListener((v,insets)->{
             root.setPadding(dp(12),dp(8)+insets.getSystemWindowInsetTop(),dp(12),dp(4)+insets.getSystemWindowInsetBottom());
@@ -109,12 +112,12 @@ public class MainActivity extends Activity {
             io.submit(()->{
                 Repository.Snapshot cached=Repository.read(this);
                 runOnUiThread(()->{if(isDestroyed())return;
-                    if(groupRevision==readingRevision && (!groupCacheLoaded || cached.checked>=data.checked)){data=cached;groupRevision++;}
-                    groupCacheLoaded=true;render();maybeUpdate();});
+                    boolean redraw=groupRevision==readingRevision && (!groupCacheLoaded || cached.checked>=data.checked) && applyGroupSnapshot(cached);
+                    groupCacheLoaded=true;if(redraw)render();else renderStatus();maybeUpdate();});
             });
             teacherIo.submit(()->{
                 Teachers.State cached=TeacherRepository.read(this);
-                runOnUiThread(()->{if(isDestroyed())return;acceptTeachers(cached);teacherCacheLoaded=true;if(selectedTab==1)render();
+                runOnUiThread(()->{if(isDestroyed())return;teacherCacheLoaded=true;if(acceptTeachers(cached))render();
                     if(restoreTeacherPending && selectedTeacherId!=null){restoreTeacherPending=false;loadTeacher(selectedTeacherId);}maybeUpdate();});
             });
         }
@@ -135,20 +138,78 @@ public class MainActivity extends Activity {
         final LocalDate priorityDay=selectedDay;
         io.submit(()->{
             Repository.Snapshot fresh=null;String problem="";
-            try{fresh=Repository.refresh(getApplicationContext(),priorityDay,partial->runOnUiThread(()->{if(isDestroyed())return;data=partial;groupRevision++;groupCacheLoaded=true;status.setText("Расписание обновляется · проверяем остальные данные…");render();}),teachers->runOnUiThread(()->{if(isDestroyed())return;boolean wasEmpty=teacherData.entries.isEmpty();acceptTeachers(teachers);teacherCacheLoaded=true;if(selectedTab==1 && (selectedTeacherId!=null || wasEmpty))render();}));if(refreshTeacher!=null && !TeacherRepository.read(getApplicationContext()).visited.contains(refreshTeacher))TeacherRepository.refreshOne(getApplicationContext(),refreshTeacher,true);}catch(Exception e){problem="Не удалось обновить. Сохранённые данные доступны.";}
-            final Repository.Snapshot result=fresh;final String message=problem;final Teachers.State teachers=TeacherRepository.read(getApplicationContext());
-            runOnUiThread(()->{if(isDestroyed())return;busy=false;refresh.setEnabled(true);error=message;acceptTeachers(teachers);if(result!=null){data=result;groupRevision++;}render();if(result!=null && result.syncMessage!=null)showSyncNotice(result.syncMessage);});
+            try{
+                fresh=Repository.refresh(getApplicationContext(),priorityDay,
+                    partial->runOnUiThread(()->{
+                        if(isDestroyed())return;
+                        status.setText("Расписание обновляется · проверяем остальные данные…");
+                        if(applyGroupSnapshot(partial))render();
+                    }),teachers->runOnUiThread(()->{
+                        if(isDestroyed())return;
+                        teacherCacheLoaded=true;
+                        if(acceptTeachers(teachers))render();
+                    }));
+                if(refreshTeacher!=null && !TeacherRepository.read(getApplicationContext()).visited.contains(refreshTeacher))
+                    TeacherRepository.refreshOne(getApplicationContext(),refreshTeacher,true);
+            }catch(Exception e){problem="Не удалось обновить. Сохранённые данные доступны.";}
+            final Repository.Snapshot result=fresh;final String message=problem;
+            final Teachers.State teachers=TeacherRepository.read(getApplicationContext());
+            runOnUiThread(()->{
+                if(isDestroyed())return;
+                busy=false;refresh.setEnabled(true);error=message;
+                boolean redraw=acceptTeachers(teachers);
+                if(result!=null)redraw=applyGroupSnapshot(result) || redraw;
+                // The initially empty catalogue has a different message when checking ends.
+                if(redraw || (selectedTab==1 && selectedTeacherId==null && teacherData.entries.isEmpty()))render();
+                else renderStatus();
+                if(result!=null && result.syncMessage!=null)showSyncNotice(result.syncMessage);
+            });
         });
     }
-    private void renderStatus(){
-        if(status!=null && !busy){
-            String checked=data.checked==0?"Ещё не загружено":"Проверено "+DateTimeFormatter.ofPattern("dd.MM HH:mm",RU).format(Instant.ofEpochMilli(data.checked).atZone(ZoneId.systemDefault()));
-            status.setText(!syncNotice.isEmpty() && error.isEmpty()?syncNotice:error.isEmpty()?checked+(data.checked>0 && System.currentTimeMillis()-data.checked>=Repository.DAY?" · данные старше суток":" · ежедневно"):error);
+    private boolean applyGroupSnapshot(Repository.Snapshot next){
+        boolean redraw=false;
+        if(selectedTab==0){
+            redraw=data.weeks.size()!=next.weeks.size();
+            for(int i=0;!redraw && i<data.weeks.size();i++){
+                Timetable.Week old=data.weeks.get(i),fresh=next.weeks.get(i);
+                redraw=old.days!=fresh.days
+                    && !(old.fingerprint!=null && old.fingerprint.equals(fresh.fingerprint))
+                    && !Timetable.sameDays(old,fresh);
+            }
+        }else if(selectedTab==2){
+            Bells.Image old=data.bells,fresh=next.bells;
+            redraw=!sameBellImage(old,fresh) || !Objects.equals(data.bellsError,next.bellsError)
+                || (old!=null && fresh!=null && (!Objects.equals(old.title,fresh.title) || bellsStale(old)!=bellsStale(fresh)));
         }
+        data=next;groupRevision++;groupCacheLoaded=true;
+        return redraw;
+    }
+
+    private void renderStatus(){
+        if(status==null || busy)return;
+        if(!error.isEmpty()){status.setText(error);return;}
+        if(!syncNotice.isEmpty()){status.setText(syncNotice);return;}
+        if(selectedTab==1){
+            if(selectedTeacherId!=null){
+                Teachers.Schedule schedule=teacherData.schedules.get(selectedTeacherId);
+                String problem=!teacherProblem.isEmpty()?teacherProblem:teacherData.errors.get(selectedTeacherId);
+                String checked=schedule==null?"Расписание ещё не загружено":checkedAt(schedule.checked);
+                status.setText(teacherLoading?(schedule==null?"Загружаем расписание преподавателя…":checked+" · проверяем обновления…"):
+                    problem!=null && !problem.isEmpty()?problem:checked+(schedule!=null && System.currentTimeMillis()-schedule.checked>=Repository.DAY?" · данные старше суток":""));
+                return;
+            }
+            if(!teacherData.error.isEmpty()){status.setText(teacherData.error);return;}
+        }
+        String checked=data.checked==0?"Ещё не загружено":checkedAt(data.checked);
+        status.setText(checked+(data.checked>0 && System.currentTimeMillis()-data.checked>=Repository.DAY?" · данные старше суток":" · ежедневно"));
+    }
+    private static String checkedAt(long time){
+        return "Проверено "+DateTimeFormatter.ofPattern("dd.MM HH:mm",RU).format(Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()));
     }
     private void render(){
         if(content==null)return;
-        if(teacherScroll!=null && teacherScroll.getParent()!=null)teacherScrollY=teacherScroll.getScrollY();
+        rememberTeacherListPosition();
+        teacherList=null;
         tabs.removeAllViews();
         String[] names={"Расписание","Преподаватели","Звонки"};
         for(int i=0;i<3;i++){
@@ -269,57 +330,120 @@ public class MainActivity extends Activity {
         dialog.getWindow().setLayout(Math.min(metrics.widthPixels-dp(24),dp(400)),Math.min(metrics.heightPixels-dp(80),dp(540)));
     }
 
-    private void acceptTeachers(Teachers.State state){if(state.revision>=teacherData.revision)teacherData=state;}
+    private boolean acceptTeachers(Teachers.State state){
+        if(state.revision<teacherData.revision)return false;
+        Teachers.State old=teacherData;
+        teacherData=state;
+        if(selectedTab!=1)return false;
+        if(selectedTeacherId==null)return !Objects.equals(old.error,state.error) || !Teachers.sameEntries(old.entries,state.entries);
+        Teachers.Schedule previous=old.schedules.get(selectedTeacherId),next=state.schedules.get(selectedTeacherId);
+        Teachers.Entry oldEntry=old.entries.get(selectedTeacherId),entry=state.entries.get(selectedTeacherId);
+        return (previous==null ? next!=null : next==null || previous.checked!=next.checked)
+            || !Objects.equals(oldEntry==null?null:oldEntry.name,entry==null?null:entry.name)
+            || !Objects.equals(old.errors.get(selectedTeacherId),state.errors.get(selectedTeacherId));
+    }
     private void openTeacher(String id){
-        selectedTeacherId=id;teacherDay=today();teacherStrip=null;teacherProblem="";render();loadTeacher(id);
+        selectedTeacherId=id;teacherDay=today();teacherStrip=null;loadTeacher(id);
     }
     private void loadTeacher(String id){
-        final long request=++teacherRequest;teacherLoading=true;teacherProblem="";
+        final long request=++teacherRequest;
+        teacherLoading=true;teacherProblem="";
         if(selectedTab==1)render();
-        teacherIo.submit(()->{
+        teacherLoads.submit(()->{
             Teachers.State loaded;String problem="";
             try{loaded=TeacherRepository.refreshOne(getApplicationContext(),id,false);}
-            catch(Exception e){loaded=TeacherRepository.read(getApplicationContext());problem="Не удалось загрузить расписание. Проверьте интернет или нажмите «Обновить».";}
+            catch(Exception e){
+                if(Thread.currentThread().isInterrupted())return;
+                loaded=TeacherRepository.read(getApplicationContext());
+                problem="Не удалось загрузить расписание. Проверьте интернет или нажмите «Обновить».";
+            }
             final Teachers.State result=loaded;final String message=problem;
-            runOnUiThread(()->{if(isDestroyed() || request!=teacherRequest || !id.equals(selectedTeacherId))return;acceptTeachers(result);teacherLoading=false;teacherProblem=message;render();});
+            runOnUiThread(()->{
+                if(isDestroyed() || request!=teacherRequest || !id.equals(selectedTeacherId))return;
+                acceptTeachers(result);teacherLoading=false;teacherProblem=message;
+                if(selectedTab==1)render();
+            });
         });
     }
-    private void backToTeachers(){selectedTeacherId=null;teacherRequest++;teacherLoading=false;teacherProblem="";render();}
+    private void backToTeachers(){
+        teacherLoads.cancel();selectedTeacherId=null;teacherRequest++;teacherLoading=false;teacherProblem="";render();
+    }
     @Override public void onBackPressed(){if(selectedTab==1 && selectedTeacherId!=null){backToTeachers();return;}super.onBackPressed();}
+    private void rememberTeacherListPosition(){
+        if(teacherList!=null && teacherList.getChildCount()>0){
+            teacherListPosition=teacherList.getFirstVisiblePosition();
+            teacherListOffset=teacherList.getChildAt(0).getTop();
+        }
+    }
     private void renderTeachers(){
         if(selectedTeacherId!=null){renderTeacherSchedule();return;}
-        if(!busy && !teacherData.error.isEmpty())status.setText(teacherData.error);
         EditText search=new EditText(this);search.setSingleLine(true);search.setTextSize(15);search.setHint("Поиск по фамилии");search.setContentDescription("Поиск преподавателя по фамилии");search.setText(teacherQuery);
         search.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         content.addView(search,new LinearLayout.LayoutParams(-1,dp(44)));
-        ScrollView scroll=new ScrollView(this);teacherScroll=scroll;LinearLayout list=column();scroll.addView(list);content.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        fillTeacherList(list);
-        final int restore=teacherScrollY;scroll.post(()->{if(scroll.getParent()!=null)scroll.scrollTo(0,restore);});
+        FrameLayout results=new FrameLayout(this);
+        content.addView(results,new LinearLayout.LayoutParams(-1,0,1));
+        ListView list=new ListView(this);teacherList=list;
+        list.setDivider(new android.graphics.drawable.ColorDrawable(colors.background));list.setDividerHeight(dp(4));
+        list.setSelector(new android.graphics.drawable.ColorDrawable((blue & 0x00FFFFFF) | 0x24000000));
+        list.setDrawSelectorOnTop(true);
+        results.addView(list,new FrameLayout.LayoutParams(-1,-1));
+        TextView empty=text("",16,muted,false);
+        results.addView(empty,new FrameLayout.LayoutParams(-1,-2));
+        list.setEmptyView(empty);
+        TeacherListAdapter adapter=new TeacherListAdapter(empty);
+        adapter.filter(teacherQuery);
+        list.setAdapter(adapter);
+        list.setOnItemClickListener((parent,card,position,id)->{
+            ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(card.getWindowToken(),0);
+            openTeacher(adapter.getItem(position).id);
+        });
+        if(adapter.getCount()>0)list.setSelectionFromTop(Math.min(teacherListPosition,adapter.getCount()-1),teacherListOffset);
         search.addTextChangedListener(new TextWatcher(){
             @Override public void beforeTextChanged(CharSequence text,int start,int count,int after){}
-            @Override public void onTextChanged(CharSequence text,int start,int before,int count){teacherQuery=text.toString();teacherScrollY=0;fillTeacherList(list);scroll.scrollTo(0,0);}
+            @Override public void onTextChanged(CharSequence text,int start,int before,int count){
+                teacherQuery=text.toString();teacherListPosition=0;teacherListOffset=0;
+                adapter.filter(teacherQuery);list.setSelectionFromTop(0,0);
+            }
             @Override public void afterTextChanged(Editable value){}
         });
     }
-    private void fillTeacherList(LinearLayout list){
-        list.removeAllViews();String query=teacherQuery.trim().toLowerCase(RU).replace('ё','е');int count=0;
-        for(Teachers.Entry teacher:teacherData.entries.values()){
-            if(!teacher.name.toLowerCase(RU).replace('ё','е').contains(query))continue;
-            TextView card=text(teacher.name,16,ink,true);card.setGravity(Gravity.CENTER);card.setPadding(dp(8),dp(8),dp(8),dp(8));card.setBackground(background(colors.teacherCard,8));card.setFocusable(true);card.setContentDescription(teacher.name+". Открыть расписание");card.setOnClickListener(v->{((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(card.getWindowToken(),0);openTeacher(teacher.id);});
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(48));lp.setMargins(0,dp(2),0,dp(2));list.addView(card,lp);count++;
+    private static String searchKey(String value){return value.toLowerCase(RU).replace('ё','е');}
+    private final class TeacherListAdapter extends BaseAdapter {
+        private final TextView empty;
+        private final List<Teachers.Entry> entries=new ArrayList<>(teacherData.entries.values());
+        private final List<String> names=new ArrayList<>();
+        private final List<Teachers.Entry> matches=new ArrayList<>();
+        TeacherListAdapter(TextView empty){
+            this.empty=empty;
+            for(Teachers.Entry entry:entries)names.add(searchKey(entry.name));
         }
-        if(count==0)list.addView(text(teacherData.entries.isEmpty()?(busy?"Загружаем список преподавателей…":"Список ещё не загружен. Нажмите «Обновить»."):"Преподаватели не найдены",16,muted,false));
+        void filter(String value){
+            String query=searchKey(value.trim());
+            matches.clear();
+            for(int i=0;i<entries.size();i++)if(names.get(i).contains(query))matches.add(entries.get(i));
+            empty.setText(entries.isEmpty()?(busy?"Загружаем список преподавателей…":"Список ещё не загружен. Нажмите «Обновить»."):"Преподаватели не найдены");
+            notifyDataSetChanged();
+        }
+        @Override public int getCount(){return matches.size();}
+        @Override public Teachers.Entry getItem(int position){return matches.get(position);}
+        @Override public long getItemId(int position){return position;}
+        @Override public View getView(int position,View recycled,ViewGroup parent){
+            TextView card=(TextView)recycled;
+            if(card==null){
+                card=text("",16,ink,true);card.setGravity(Gravity.CENTER);card.setPadding(dp(8),dp(8),dp(8),dp(8));
+                card.setBackground(background(colors.teacherCard,8));
+                card.setLayoutParams(new AbsListView.LayoutParams(-1,dp(48)));
+            }
+            String name=getItem(position).name;
+            card.setText(name);card.setContentDescription(name+". Открыть расписание");
+            return card;
+        }
     }
     private void renderTeacherSchedule(){
         Teachers.Entry entry=teacherData.entries.get(selectedTeacherId);Teachers.Schedule schedule=teacherData.schedules.get(selectedTeacherId);
         LinearLayout header=row();action(header,"‹ К списку",()->backToTeachers());
         String name=entry!=null?entry.name:schedule!=null && !schedule.weeks.isEmpty()?schedule.weeks.get(0).name:"Преподаватель";
         TextView title=text(name,17,ink,true);title.setMaxLines(2);header.addView(title,new LinearLayout.LayoutParams(0,dp(44),1));content.addView(header);
-        if(!busy){
-            String problem=!teacherProblem.isEmpty()?teacherProblem:teacherData.errors.get(selectedTeacherId);
-            String checked=schedule==null?"Расписание ещё не загружено":"Проверено "+DateTimeFormatter.ofPattern("dd.MM HH:mm",RU).format(Instant.ofEpochMilli(schedule.checked).atZone(ZoneId.systemDefault()));
-            status.setText(teacherLoading?(schedule==null?"Загружаем расписание преподавателя…":checked+" · проверяем обновления…"):problem!=null && !problem.isEmpty()?problem:checked+(schedule!=null && System.currentTimeMillis()-schedule.checked>=Repository.DAY?" · данные старше суток":""));
-        }
         renderTeacherCalendar(schedule);
         TextView date=text((teacherDay.equals(today())?"Сегодня · ":"")+teacherDay.format(DateTimeFormatter.ofPattern("EEEE, d MMMM",RU)),15,ink,true);content.addView(date,new LinearLayout.LayoutParams(-1,dp(30)));
         Teachers.Week week=Teachers.week(schedule,teacherDay);
@@ -343,22 +467,47 @@ public class MainActivity extends Activity {
         action(nav,"Сегодня",()->{teacherDay=today();teacherStrip=null;render();});action(nav,"›",()->{teacherStrip=teacherStrip.plusWeeks(1);render();}).setContentDescription("Следующая неделя преподавателя");content.addView(nav);
         DayStrip strip=new DayStrip(this,teacherStrip,teacherDay,day->!Teachers.lessons(schedule,day).isEmpty(),day->Teachers.week(schedule,day)!=null);strip.setListener((day,first)->{teacherDay=day;teacherStrip=first;render();});LinearLayout.LayoutParams stripLayout=new LinearLayout.LayoutParams(-1,dp(44));stripLayout.topMargin=dp(8);content.addView(strip,stripLayout);
     }
+    private static boolean sameBellImage(Bells.Image first,Bells.Image second){
+        return first==second || (first!=null && second!=null &&
+            (first.bytes==second.bytes || (first.fingerprint!=null && first.fingerprint.equals(second.fingerprint))));
+    }
+    private static boolean bellsStale(Bells.Image image){return System.currentTimeMillis()-image.checked>=Repository.DAY;}
+    private void decodeBells(Bells.Image source){
+        if(sameBellImage(source,decodingSource))return;
+        decodingSource=source;
+        imageIo.execute(()->{
+            Bitmap decoded=BitmapFactory.decodeByteArray(source.bytes,0,source.bytes.length);
+            runOnUiThread(()->{
+                if(isDestroyed() || decodingSource!=source)return;
+                decodingSource=null;
+                if(!sameBellImage(data.bells,source))return;
+                bitmapSource=source;bellsBitmap=decoded;
+                if(selectedTab==2)render();
+            });
+        });
+    }
     private void renderBells(){
         Bells.Image bells=data.bells;
         if(bells==null||bells.bytes==null){content.addView(text("Нажмите «Обновить» с включённым интернетом, чтобы загрузить звонки.",16,muted,false));return;}
         TextView title=text(bells.title,14,ink,true);title.setMaxLines(2);content.addView(title);
         if(data.bellsError!=null)content.addView(text("Не удалось обновить звонки · сохранённый оригинал",11,muted,false));
-        if(System.currentTimeMillis()-bells.checked>=Repository.DAY)content.addView(text("Изображение старше суток",11,muted,false));
-        if(bitmapChecked!=bells.checked){bellsBitmap=BitmapFactory.decodeByteArray(bells.bytes,0,bells.bytes.length);bitmapChecked=bells.checked;}
-        ZoomImageView image=new ZoomImageView(this,bellsBitmap);image.setBackgroundColor(colors.surface);
-        image.setContentDescription("Расписание звонков. Разведите два пальца для увеличения. Нажмите, чтобы открыть на весь экран.");image.setFocusable(true);image.setOnClickListener(v->fullscreenBells());
+        if(bellsStale(bells))content.addView(text("Изображение старше суток",11,muted,false));
+        if(!sameBellImage(bitmapSource,bells)){
+            content.addView(text("Загружаем изображение…",14,muted,false));
+            decodeBells(bells);
+            return;
+        }
+        Bitmap bitmap=bellsBitmap;
+        if(bitmap==null){content.addView(text("Не удалось открыть изображение звонков.",14,muted,false));return;}
+        ZoomImageView image=new ZoomImageView(this,bitmap);image.setBackgroundColor(colors.surface);
+        image.setContentDescription("Расписание звонков. Разведите два пальца для увеличения. Нажмите, чтобы открыть на весь экран.");image.setFocusable(true);image.setOnClickListener(v->fullscreenBells(bitmap));
         content.addView(image,new LinearLayout.LayoutParams(-1,0,1));
         TextView hint=text("Два пальца — масштаб · нажатие — весь экран",11,muted,false);hint.setGravity(Gravity.CENTER);content.addView(hint,new LinearLayout.LayoutParams(-1,dp(24)));
     }
-    private void fullscreenBells(){
+    private void fullscreenBells(Bitmap bitmap){
         Dialog dialog=new Dialog(this,colors.dark?android.R.style.Theme_Material_NoActionBar_Fullscreen:android.R.style.Theme_Material_Light_NoActionBar_Fullscreen);
         LinearLayout box=column();box.setBackgroundColor(colors.surface);
-        ZoomImageView image=new ZoomImageView(this,bellsBitmap);image.setContentDescription("Расписание звонков. Два пальца — масштаб, перетаскивание — перемещение.");box.addView(image,new LinearLayout.LayoutParams(-1,0,1));
+        ZoomImageView image=new ZoomImageView(this,bitmap);image.setContentDescription("Расписание звонков. Два пальца — масштаб, перетаскивание — перемещение.");box.addView(image,new LinearLayout.LayoutParams(-1,0,1));
         action(box,"Закрыть",()->dialog.dismiss());dialog.setContentView(box);dialog.show();dialog.getWindow().setLayout(-1,-1);
     }
     private Timetable.Week weekFor(LocalDate day){for(Timetable.Week week:data.weeks)if(week.days.containsKey(day))return week;return null;}
@@ -478,9 +627,9 @@ public class MainActivity extends Activity {
         try{versionName=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(android.content.pm.PackageManager.NameNotFoundException e){versionName="—";}
         TextView version=text("Версия "+versionName,13,muted,false);version.setGravity(Gravity.CENTER);panel.addView(version,new LinearLayout.LayoutParams(-1,dp(28)));
         TextView author=text("разработчик - expat",14,muted,false);author.setGravity(Gravity.CENTER);panel.addView(author,new LinearLayout.LayoutParams(-1,dp(32)));
-        TextView contact=text("Telegram разработчика",15,blue,true);contact.setGravity(Gravity.CENTER);contact.setFocusable(true);contact.setOnClickListener(v->open(DEVELOPER_TELEGRAM));contact.setContentDescription("Telegram разработчика: @expat2159");panel.addView(contact,new LinearLayout.LayoutParams(-1,dp(48)));
+        TextView contact=text("Telegram разработчика",15,blue,true);contact.setGravity(Gravity.CENTER);contact.setFocusable(true);contact.setOnClickListener(v->open(DEVELOPER_TELEGRAM));contact.setContentDescription("Telegram разработчика: @"+DEVELOPER_TELEGRAM_USERNAME);panel.addView(contact,new LinearLayout.LayoutParams(-1,dp(48)));
         dialog.setContentView(panel);
     }
-    @Override protected void onSaveInstanceState(Bundle out){out.putBoolean("showSettings",settingsDialog!=null && settingsDialog.isShowing());if(stripStart!=null)out.putString("stripStart",stripStart.toString());out.putString("teacherId",selectedTeacherId);out.putString("teacherQuery",teacherQuery);out.putInt("teacherScrollY",teacherScroll!=null && teacherScroll.getParent()!=null?teacherScroll.getScrollY():teacherScrollY);out.putString("teacherDay",teacherDay.toString());if(teacherStrip!=null)out.putString("teacherStrip",teacherStrip.toString());out.putString("selectedDay",selectedDay.toString());out.putInt("selectedTab",selectedTab);super.onSaveInstanceState(out);}
-    @Override public void onDestroy(){closeUpdateCheckProgress();clearSyncNotice();io.shutdownNow();teacherIo.shutdownNow();if(settingsDialog!=null)settingsDialog.dismiss();super.onDestroy();}
+    @Override protected void onSaveInstanceState(Bundle out){out.putBoolean("showSettings",settingsDialog!=null && settingsDialog.isShowing());if(stripStart!=null)out.putString("stripStart",stripStart.toString());out.putString("teacherId",selectedTeacherId);out.putString("teacherQuery",teacherQuery);rememberTeacherListPosition();out.putInt("teacherListPosition",teacherListPosition);out.putInt("teacherListOffset",teacherListOffset);out.putString("teacherDay",teacherDay.toString());if(teacherStrip!=null)out.putString("teacherStrip",teacherStrip.toString());out.putString("selectedDay",selectedDay.toString());out.putInt("selectedTab",selectedTab);super.onSaveInstanceState(out);}
+    @Override public void onDestroy(){closeUpdateCheckProgress();clearSyncNotice();io.shutdownNow();teacherIo.shutdownNow();teacherLoads.close();imageIo.shutdownNow();if(settingsDialog!=null)settingsDialog.dismiss();super.onDestroy();}
 }

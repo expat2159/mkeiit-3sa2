@@ -85,16 +85,28 @@ public final class Repository {
                     WeekResult item=await(completion.take());
                     if(item.teacherUrl!=null)teacherIndexes.put(item.start,item.teacherUrl);
                     if(item.error!=null || item.week==null){partial=true;continue;}
+                    Timetable.Week existing=oldWeek(result,item.week.url);
+                    if(existing==item.week)continue;
+                    if(existing!=null && !item.changed){
+                        // Retain the new fingerprint without republishing identical lessons.
+                        result.weeks.set(result.weeks.indexOf(existing),item.week);
+                        continue;
+                    }
                     replaceWeek(result,item.start,item.week);groupChanged|=item.changed;
                     if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-                    save(context,result);if(progress!=null)progress.accept(copy(result));
+                    save(context,result);
+                    if(progress!=null)progress.accept(copy(result));
                 }
                 try{
                     if(bellSource==null || bellRequest==null)throw new IOException("Не найдены звонки");
-                    ConditionalHttpCache.Resource image=await(bellRequest);boolean same=old.bells!=null && old.bells.bytes!=null && Arrays.equals(old.bells.bytes,image.bytes);
+                    ConditionalHttpCache.Resource image=await(bellRequest);boolean same=old.bells!=null && old.bells.bytes!=null && (old.bells.fingerprint!=null
+                        ? image.fingerprint.equals(old.bells.fingerprint) : Arrays.equals(old.bells.bytes,image.bytes));
                     if(!same){BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(image.bytes,0,image.bytes.length,bounds);if(bounds.outWidth<=0 || bounds.outHeight<=0 || (long)bounds.outWidth*bounds.outHeight>25000000)throw new IOException("Не удалось прочитать изображение звонков");changes.add("звонки");}
                     Bells.Image bells=new Bells.Image();bells.title=bellSource.title;bells.url=bellSource.url;bells.fingerprint=image.fingerprint;bells.bytes=same?old.bells.bytes:image.bytes;bells.checked=System.currentTimeMillis();result.bells=bells;result.bellsError=null;
-                    save(context,result);if(progress!=null)progress.accept(copy(result));
+                    if(!same || !Objects.equals(old.bells.title,bells.title) || old.bellsError!=null){
+                        save(context,result);
+                        if(progress!=null)progress.accept(copy(result));
+                    }
                 }catch(IOException | IllegalArgumentException e){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();result.bells=old.bells;result.bellsError="Не удалось проверить звонки. Сохранённое изображение остаётся доступным.";partial=true;}
                 if(groupChanged)changes.add(0,"расписание 3СА2");
                 if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();

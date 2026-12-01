@@ -91,5 +91,29 @@ public class RepositoryConcurrencyTest {
    System.out.println("PASS: three catalogue requests overlap and preserve all published weeks");
   }finally{pool.shutdownNow();}
  }
- public static void main(String[] args)throws Exception{groupTest();teacherTest();catalogueTest();}
+ static void latestTeacherLoadTest()throws Exception{
+  LatestTeacherLoad loads=new LatestTeacherLoad();
+  CountDownLatch firstStarted=new CountDownLatch(1),secondStarted=new CountDownLatch(1);
+  CountDownLatch release=new CountDownLatch(1),latestStarted=new CountDownLatch(1);
+  java.util.concurrent.atomic.AtomicBoolean obsoleteStarted=new java.util.concurrent.atomic.AtomicBoolean();
+  try{
+   loads.submit(()->holdNetworkCall(firstStarted,release));
+   check(firstStarted.await(2,TimeUnit.SECONDS),"first request did not start");
+   loads.submit(()->holdNetworkCall(secondStarted,release));
+   check(secondStarted.await(2,TimeUnit.SECONDS),"new selection should start while cancelled request is still blocked");
+   loads.submit(()->obsoleteStarted.set(true));
+   loads.submit(latestStarted::countDown);
+   release.countDown();
+   check(latestStarted.await(2,TimeUnit.SECONDS),"latest queued selection did not start");
+   check(!obsoleteStarted.get(),"obsolete queued selection should be removed");
+   System.out.println("PASS: new teacher selection bypasses one blocked request and replaces obsolete queued work");
+  }finally{release.countDown();loads.close();}
+ }
+ static void holdNetworkCall(CountDownLatch started,CountDownLatch release){
+  started.countDown();
+  while(release.getCount()!=0){
+   try{release.await();}catch(InterruptedException ignored){/* Simulate a network read that ignores cancellation. */}
+  }
+ }
+ public static void main(String[] args)throws Exception{groupTest();teacherTest();catalogueTest();latestTeacherLoadTest();}
 }
