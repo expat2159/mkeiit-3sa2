@@ -35,7 +35,10 @@ public class MainActivity extends Activity {
     private LinearLayout root,content,tabs;
     private LocalDate stripStart;
     private RadioGroup groups;
-    private TextView status;
+    private TextView status,groupTitle;
+    private String selectedGroup;
+    private long groupGeneration;
+    private Future<?> runningRefresh;
     private Button refresh;
     private int subgroup,selectedTab;
     private LocalDate selectedDay=LocalDate.now(ZoneId.of("Europe/Moscow"));
@@ -59,6 +62,7 @@ public class MainActivity extends Activity {
         setTheme(getResources().getIdentifier(colors.dark?"AppThemeDark":"AppTheme","style",getPackageName()));
         super.onCreate(state);
         applyPalette();
+        selectedGroup=GroupSettings.selected(this);
         subgroup=getPreferences(0).getInt("subgroup",0);
         if(state!=null){selectedDay=LocalDate.parse(state.getString("selectedDay",today().toString()));selectedTab=state.getInt("selectedTab",0);if(state.containsKey("stripStart"))stripStart=LocalDate.parse(state.getString("stripStart"));}
         if(state!=null){selectedTeacherId=state.getString("teacherId");teacherQuery=state.getString("teacherQuery","");teacherListPosition=state.getInt("teacherListPosition",0);teacherListOffset=state.getInt("teacherListOffset",0);teacherDay=LocalDate.parse(state.getString("teacherDay",today().toString()));if(state.containsKey("teacherStrip"))teacherStrip=LocalDate.parse(state.getString("teacherStrip"));}
@@ -85,7 +89,7 @@ public class MainActivity extends Activity {
         });
         setContentView(root);
         LinearLayout header=row();
-        TextView title=text("3СА2 · МКЭиИТ",19,ink,true);header.addView(title,new LinearLayout.LayoutParams(0,dp(44),1));
+        groupTitle=text(selectedGroup,19,ink,true);header.addView(groupTitle,new LinearLayout.LayoutParams(0,dp(44),1));
         refresh=action(header,"Обновить",()->update());refresh.setEnabled(!busy);
         action(header,"⋮",()->settings()).setContentDescription("Настройки");root.addView(header);
         status=text("Загрузка…",11,muted,false);status.setMaxLines(2);root.addView(status);
@@ -102,25 +106,49 @@ public class MainActivity extends Activity {
         root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         render();if(busy)status.setText("Проверяем изменения…");
     }
-    private boolean needsUpdate(){return System.currentTimeMillis()-data.checked>=Repository.DAY || data.bells==null || (teacherCacheLoaded && teacherData.entries.isEmpty());}
+    private boolean needsUpdate(){return data.weeks.isEmpty() || System.currentTimeMillis()-data.checked>=Repository.DAY || data.bells==null || (teacherCacheLoaded && teacherData.entries.isEmpty());}
     private void maybeUpdate(){if(!busy && groupCacheLoaded && needsUpdate())update();}
     @Override protected void onResume(){
         super.onResume();resumed=true;updateProgressHidden=false;
         AppUpdates.resume(this);AppUpdates.check(this,false);
         if(content!=null){
-            final long readingRevision=groupRevision;
-            io.submit(()->{
-                Repository.Snapshot cached=Repository.read(this);
-                runOnUiThread(()->{if(isDestroyed())return;
-                    boolean redraw=groupRevision==readingRevision && (!groupCacheLoaded || cached.checked>=data.checked) && applyGroupSnapshot(cached);
-                    groupCacheLoaded=true;if(redraw)render();else renderStatus();maybeUpdate();});
-            });
+            loadGroupCache();
             teacherIo.submit(()->{
                 Teachers.State cached=TeacherRepository.read(this);
                 runOnUiThread(()->{if(isDestroyed())return;teacherCacheLoaded=true;if(acceptTeachers(cached))render();
                     if(restoreTeacherPending && selectedTeacherId!=null){restoreTeacherPending=false;loadTeacher(selectedTeacherId);}maybeUpdate();});
             });
         }
+    }
+    private void selectGroup(String group){
+        if(group.equals(selectedGroup))return;
+        GroupSettings.select(this,group);
+        selectedGroup=group;
+        groupGeneration++;
+        if(runningRefresh!=null)runningRefresh.cancel(true);
+        busy=false;
+        refresh.setEnabled(true);
+        groupTitle.setText(group);
+        groupCacheLoaded=false;
+        data=new Repository.Snapshot();
+        error="";
+        clearSyncNotice();
+        render();
+        loadGroupCache();
+    }
+    private void loadGroupCache(){
+        final String group=selectedGroup;
+        final long generation=groupGeneration,readingRevision=groupRevision;
+        io.submit(()->{
+            Repository.Snapshot cached=Repository.read(this,group);
+            runOnUiThread(()->{
+                if(isDestroyed() || generation!=groupGeneration || readingRevision!=groupRevision)return;
+                boolean redraw=(!groupCacheLoaded || cached.checked>=data.checked) && applyGroupSnapshot(cached);
+                groupCacheLoaded=true;
+                if(redraw)render();else renderStatus();
+                maybeUpdate();
+            });
+        });
     }
     @Override protected void onPause(){
         resumed=false;closeUpdateCheckProgress();AppUpdates.pause(this);clearSyncNotice();super.onPause();
@@ -136,16 +164,18 @@ public class MainActivity extends Activity {
         if(busy)return;clearSyncNotice();busy=true;error="";teacherProblem="";refresh.setEnabled(false);status.setText("Проверяем изменения…");
         final String refreshTeacher=selectedTab==1?selectedTeacherId:null;
         final LocalDate priorityDay=selectedDay;
-        io.submit(()->{
+        final String group=selectedGroup;
+        final long generation=groupGeneration;
+        runningRefresh=io.submit(()->{
             Repository.Snapshot fresh=null;String problem="";
             try{
-                fresh=Repository.refresh(getApplicationContext(),priorityDay,
+                fresh=Repository.refresh(getApplicationContext(),group,priorityDay,
                     partial->runOnUiThread(()->{
-                        if(isDestroyed())return;
+                        if(isDestroyed() || generation!=groupGeneration)return;
                         status.setText("Расписание обновляется · проверяем остальные данные…");
                         if(applyGroupSnapshot(partial))render();
                     }),teachers->runOnUiThread(()->{
-                        if(isDestroyed())return;
+                        if(isDestroyed() || generation!=groupGeneration)return;
                         teacherCacheLoaded=true;
                         if(acceptTeachers(teachers))render();
                     }));
@@ -155,7 +185,8 @@ public class MainActivity extends Activity {
             final Repository.Snapshot result=fresh;final String message=problem;
             final Teachers.State teachers=TeacherRepository.read(getApplicationContext());
             runOnUiThread(()->{
-                if(isDestroyed())return;
+                if(isDestroyed() || generation!=groupGeneration)return;
+                if(result!=null)GroupSettings.saveCatalog(this,result.groups);
                 busy=false;refresh.setEnabled(true);error=message;
                 boolean redraw=acceptTeachers(teachers);
                 if(result!=null)redraw=applyGroupSnapshot(result) || redraw;
@@ -227,7 +258,10 @@ public class MainActivity extends Activity {
         content.addView(day,new LinearLayout.LayoutParams(-1,dp(30)));
         Timetable.Week week=weekFor(selectedDay);
         if(week==null){
-            TextView message=text(data.weeks.isEmpty()?"Нажмите «Обновить», чтобы загрузить расписание.":"На эту дату нет загруженного расписания. Выберите день с точкой или обновите данные.",16,muted,false);
+            String emptyMessage=data.weeks.isEmpty()
+                ? "Нажмите «Обновить», чтобы загрузить расписание "+selectedGroup+"."
+                : "На эту дату нет загруженного расписания. Выберите день с точкой или обновите данные.";
+            TextView message=text(emptyMessage,16,muted,false);
             content.addView(message,new LinearLayout.LayoutParams(-1,0,1));return;
         }
         List<Timetable.Lesson> lessons=lessonsFor(selectedDay);
@@ -599,11 +633,28 @@ public class MainActivity extends Activity {
         dialog.setOnDismissListener(d->{if(settingsDialog==dialog)settingsDialog=null;});dialog.show();
         dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();
-        dialog.getWindow().setLayout(Math.min(metrics.widthPixels-dp(24),dp(400)),Math.min(metrics.heightPixels-dp(80),dp(480)));
+        dialog.getWindow().setLayout(Math.min(metrics.widthPixels-dp(24),dp(400)),Math.min(metrics.heightPixels-dp(80),dp(540)));
     }
     private void renderSettings(Dialog dialog){
         LinearLayout panel=column();panel.setPadding(dp(20),dp(14),dp(20),dp(14));panel.setBackground(background(colors.background,20));
         LinearLayout heading=row();heading.addView(text("Настройки",21,ink,true),new LinearLayout.LayoutParams(0,dp(48),1));action(heading,"Закрыть",()->dialog.dismiss());panel.addView(heading);
+        LinearLayout groupRow=row();
+        groupRow.addView(text("Группа",16,ink,true),new LinearLayout.LayoutParams(0,dp(48),1));
+        List<String> names=GroupSettings.options(this);
+        Spinner selector=new Spinner(this,Spinner.MODE_DROPDOWN);
+        selector.setContentDescription("Выбор группы");
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,names);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        selector.setAdapter(adapter);
+        selector.setSelection(names.indexOf(selectedGroup),false);
+        selector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
+                if(parent.isAttachedToWindow())selectGroup(names.get(position));
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent){}
+        });
+        groupRow.addView(selector,new LinearLayout.LayoutParams(0,dp(48),2));
+        panel.addView(groupRow);
         panel.addView(text("Тема",16,ink,true));
         RadioGroup choices=new RadioGroup(this);choices.setOrientation(1);
         String[] labels={"Авто","Тёмная","Светлая"},modes={"auto","dark","light"};
@@ -628,7 +679,10 @@ public class MainActivity extends Activity {
         TextView version=text("Версия "+versionName,13,muted,false);version.setGravity(Gravity.CENTER);panel.addView(version,new LinearLayout.LayoutParams(-1,dp(28)));
         TextView author=text("разработчик - expat",14,muted,false);author.setGravity(Gravity.CENTER);panel.addView(author,new LinearLayout.LayoutParams(-1,dp(32)));
         TextView contact=text("Telegram разработчика",15,blue,true);contact.setGravity(Gravity.CENTER);contact.setFocusable(true);contact.setOnClickListener(v->open(DEVELOPER_TELEGRAM));contact.setContentDescription("Telegram разработчика: @"+DEVELOPER_TELEGRAM_USERNAME);panel.addView(contact,new LinearLayout.LayoutParams(-1,dp(48)));
-        dialog.setContentView(panel);
+        ScrollView scroll=new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(panel);
+        dialog.setContentView(scroll);
     }
     @Override protected void onSaveInstanceState(Bundle out){out.putBoolean("showSettings",settingsDialog!=null && settingsDialog.isShowing());if(stripStart!=null)out.putString("stripStart",stripStart.toString());out.putString("teacherId",selectedTeacherId);out.putString("teacherQuery",teacherQuery);rememberTeacherListPosition();out.putInt("teacherListPosition",teacherListPosition);out.putInt("teacherListOffset",teacherListOffset);out.putString("teacherDay",teacherDay.toString());if(teacherStrip!=null)out.putString("teacherStrip",teacherStrip.toString());out.putString("selectedDay",selectedDay.toString());out.putInt("selectedTab",selectedTab);super.onSaveInstanceState(out);}
     @Override public void onDestroy(){closeUpdateCheckProgress();clearSyncNotice();io.shutdownNow();teacherIo.shutdownNow();teacherLoads.close();imageIo.shutdownNow();if(settingsDialog!=null)settingsDialog.dismiss();super.onDestroy();}

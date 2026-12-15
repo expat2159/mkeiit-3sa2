@@ -19,13 +19,26 @@ public final class Repository {
     public static class Snapshot implements Serializable {
         private static final long serialVersionUID=1L;
         public long checked;
+        // Only a completed refresh supplies a new catalogue for the shared preferences.
+        public transient Set<String> groups=Collections.emptySet();
         public List<Timetable.Week> weeks=new ArrayList<>();
         public Bells.Image bells;
         public String bellsError,syncMessage;
     }
-    public static Snapshot read(Context context){
+    private static File scheduleFile(Context context,String group){
+        // Keep the original cache for existing installations.
+        String filename=Timetable.DEFAULT_GROUP.equals(group) ? "schedule.bin"
+            : "schedule-"+UUID.nameUUIDFromBytes(group.getBytes(java.nio.charset.StandardCharsets.UTF_8))+".bin";
+        return new File(context.getFilesDir(),filename);
+    }
+    public static Snapshot read(Context context){return read(context,Timetable.DEFAULT_GROUP);}
+    public static Snapshot read(Context context,String group){
         synchronized(STORE_LOCK){
-            try(ObjectInputStream in=new ObjectInputStream(new AtomicFile(new File(context.getFilesDir(),"schedule.bin")).openRead())){return (Snapshot)in.readObject();}
+            try(ObjectInputStream in=new ObjectInputStream(new AtomicFile(scheduleFile(context,group)).openRead())){
+                Snapshot cached=(Snapshot)in.readObject();
+                cached.groups=Collections.emptySet();
+                return cached;
+            }
             catch(Exception e){return new Snapshot();}
         }
     }
@@ -35,6 +48,7 @@ public final class Repository {
     }
     private static Timetable.Week oldWeek(Snapshot old,String url){for(Timetable.Week week:old.weeks)if(url.equals(week.url))return week;return null;}
     private static final class WeekResult {
+        Set<String> groups=Collections.emptySet();
         LocalDate start;String teacherUrl;Timetable.Week week;boolean changed;Exception error;
     }
     private static void replaceWeek(Snapshot snapshot,LocalDate start,Timetable.Week week){
@@ -47,11 +61,16 @@ public final class Repository {
     public static Snapshot refresh(Context context)throws IOException{return refresh(context,null,null,null);}
     public static Snapshot refresh(Context context,Consumer<Snapshot> progress)throws IOException{return refresh(context,null,progress,null);}
     public static Snapshot refresh(Context context,LocalDate preferred,Consumer<Snapshot> progress,Consumer<Teachers.State> teacherProgress)throws IOException{
-        try{REFRESH_LOCK.lockInterruptibly();}catch(InterruptedException e){Thread.currentThread().interrupt();throw new InterruptedIOException();}
-        try{return doRefresh(context,preferred,progress,teacherProgress);}finally{REFRESH_LOCK.unlock();}
+        return refresh(context,Timetable.DEFAULT_GROUP,preferred,progress,teacherProgress);
     }
-    private static Snapshot doRefresh(Context context,LocalDate preferred,Consumer<Snapshot> progress,Consumer<Teachers.State> teacherProgress)throws IOException{
-        Snapshot old=read(context),result=copy(old);result.syncMessage=null;
+    public static Snapshot refresh(Context context,String group,LocalDate preferred,Consumer<Snapshot> progress,Consumer<Teachers.State> teacherProgress)throws IOException{
+        try{REFRESH_LOCK.lockInterruptibly();}catch(InterruptedException e){Thread.currentThread().interrupt();throw new InterruptedIOException();}
+        try{return doRefresh(context,group,preferred,progress,teacherProgress);}finally{REFRESH_LOCK.unlock();}
+    }
+    private static Snapshot doRefresh(Context context,String group,LocalDate preferred,Consumer<Snapshot> progress,Consumer<Teachers.State> teacherProgress)throws IOException{
+        Snapshot old=read(context,group),result=copy(old);
+        result.syncMessage=null;
+        result.groups=new LinkedHashSet<>();
         try{
             Document index=CachedNetwork.document(context,Timetable.SOURCE);
             TreeMap<LocalDate,String> links=Timetable.weeks(index);
@@ -72,10 +91,14 @@ public final class Repository {
                         try{
                             Document groups=CachedNetwork.document(context,indexUrl);
                             try{item.teacherUrl=Teachers.listUrl(groups);}catch(IllegalArgumentException ignored){}
-                            String url=Timetable.groupUrl(groups);ConditionalHttpCache.Resource resource=CachedNetwork.fetch(context,url,3*1024*1024);
+                            Map<String,String> catalog=Timetable.groups(groups);
+                            item.groups=catalog.keySet();
+                            String url=catalog.get(group);
+                            if(url==null)throw new IOException("Группа "+group+" не найдена на сайте");
+                            ConditionalHttpCache.Resource resource=CachedNetwork.fetch(context,url,3*1024*1024);
                             Timetable.Week cached=oldWeek(old,url);
                             if(cached!=null && resource.fingerprint.equals(cached.fingerprint))item.week=cached;
-                            else{item.week=Timetable.parse(CachedNetwork.document(resource,url),url);item.week.fingerprint=resource.fingerprint;if(Timetable.sameDays(cached,item.week))item.week.days=cached.days;else item.changed=true;}
+                            else{item.week=Timetable.parse(CachedNetwork.document(resource,url),url,group);item.week.fingerprint=resource.fingerprint;if(Timetable.sameDays(cached,item.week))item.week.days=cached.days;else item.changed=true;}
                         }catch(IOException | IllegalArgumentException e){item.error=e;}
                         return item;
                     });
@@ -83,6 +106,7 @@ public final class Repository {
                 TreeMap<LocalDate,String> teacherIndexes=new TreeMap<>();
                 for(int i=0;i<ordered.size();i++){
                     WeekResult item=await(completion.take());
+                    result.groups.addAll(item.groups);
                     if(item.teacherUrl!=null)teacherIndexes.put(item.start,item.teacherUrl);
                     if(item.error!=null || item.week==null){partial=true;continue;}
                     Timetable.Week existing=oldWeek(result,item.week.url);
@@ -94,7 +118,7 @@ public final class Repository {
                     }
                     replaceWeek(result,item.start,item.week);groupChanged|=item.changed;
                     if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-                    save(context,result);
+                    save(context,group,result);
                     if(progress!=null)progress.accept(copy(result));
                 }
                 try{
@@ -104,11 +128,11 @@ public final class Repository {
                     if(!same){BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(image.bytes,0,image.bytes.length,bounds);if(bounds.outWidth<=0 || bounds.outHeight<=0 || (long)bounds.outWidth*bounds.outHeight>25000000)throw new IOException("Не удалось прочитать изображение звонков");changes.add("звонки");}
                     Bells.Image bells=new Bells.Image();bells.title=bellSource.title;bells.url=bellSource.url;bells.fingerprint=image.fingerprint;bells.bytes=same?old.bells.bytes:image.bytes;bells.checked=System.currentTimeMillis();result.bells=bells;result.bellsError=null;
                     if(!same || !Objects.equals(old.bells.title,bells.title) || old.bellsError!=null){
-                        save(context,result);
+                        save(context,group,result);
                         if(progress!=null)progress.accept(copy(result));
                     }
                 }catch(IOException | IllegalArgumentException e){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();result.bells=old.bells;result.bellsError="Не удалось проверить звонки. Сохранённое изображение остаётся доступным.";partial=true;}
-                if(groupChanged)changes.add(0,"расписание 3СА2");
+                if(groupChanged)changes.add(0,"расписание "+group);
                 if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
                 if(teacherIndexes.size()==ordered.size()){
                     try{if(TeacherRepository.discover(context,teacherIndexes))changes.add("список преподавателей");if(teacherProgress!=null)teacherProgress.accept(TeacherRepository.read(context));}catch(IOException e){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();partial=true;}
@@ -120,7 +144,7 @@ public final class Repository {
                 result.checked=System.currentTimeMillis();
                 result.syncMessage=changes.isEmpty()?"Изменений нет":"Обновлено: "+join(changes);
                 if(partial)result.syncMessage=changes.isEmpty()?"Не всё удалось проверить. Сохранённые данные доступны.":result.syncMessage+". Не всё удалось проверить.";
-                save(context,result);return copy(result);
+                save(context,group,result);return result;
             }catch(InterruptedException e){Thread.currentThread().interrupt();throw new InterruptedIOException();}
             finally{pool.shutdownNow();bellPool.shutdownNow();}
         }catch(IllegalArgumentException e){throw new IOException(e.getMessage(),e);}
@@ -128,9 +152,9 @@ public final class Repository {
     private static <T> T await(Future<T> future)throws IOException{
         try{return future.get();}catch(InterruptedException e){Thread.currentThread().interrupt();throw new InterruptedIOException();}catch(ExecutionException e){Throwable cause=e.getCause();if(cause instanceof IOException)throw (IOException)cause;throw new IOException(cause);}
     }
-    private static void save(Context context,Snapshot result)throws IOException{
+    private static void save(Context context,String group,Snapshot result)throws IOException{
         synchronized(STORE_LOCK){
-            AtomicFile file=new AtomicFile(new File(context.getFilesDir(),"schedule.bin"));FileOutputStream stream=file.startWrite();
+            AtomicFile file=new AtomicFile(scheduleFile(context,group));FileOutputStream stream=file.startWrite();
             try{ObjectOutputStream output=new ObjectOutputStream(stream);output.writeObject(result);output.flush();file.finishWrite(stream);}
             catch(IOException e){file.failWrite(stream);throw e;}
         }

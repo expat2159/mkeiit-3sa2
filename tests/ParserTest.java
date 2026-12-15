@@ -19,6 +19,9 @@ public class ParserTest {
         check(Timetable.selectedWeeks(new TreeMap<>(),LocalDate.of(2026,11,2)).isEmpty(),"Empty publication");
         check(links.get(LocalDate.of(2026,10,19)).equals(base+"cg.htm"),"Current week URL");
         check(Timetable.groupUrl(Jsoup.parse(new File("tests/fixtures/groups.html"),null,base+"cg.htm")).equals(base+"cg557.htm"),"Find group by text");
+        Map<String,String> groups=Timetable.groups(Jsoup.parse(new File("tests/fixtures/groups.html"),null,base+"cg.htm"));
+        check(groups.size()==39 && (base+"cg518.htm").equals(groups.get("2П1,4")),"All group links, including comma names");
+        check(Timetable.groups(Jsoup.parse("<a href='https://example.org/cg518.htm'>2П1,4</a><a href='cp1.htm'>Teacher</a>",base)).isEmpty(),"Skip external and non-group links");
         Timetable.Week week=Timetable.parse(Jsoup.parse(new File("tests/fixtures/group-windows1251.html"),null,base+"cg557.htm"),base+"cg557.htm");
         check(week.days.size()==7,"Seven dated days");
         check(week.updated.equals("20.10.2026 в 15:14"),"Site update timestamp");

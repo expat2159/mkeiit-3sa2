@@ -18,6 +18,47 @@ public class RepositoryConcurrencyTest {
  static ConditionalHttpCache.Response response(String html){return new ConditionalHttpCache.Response(200,html.getBytes(StandardCharsets.UTF_8));}
  static void serialize(File dir,String file,Object value)throws IOException{try(ObjectOutputStream out=new ObjectOutputStream(new FileOutputStream(new File(dir,file)))){out.writeObject(value);}}
  static void waitOn(CountDownLatch latch)throws IOException{try{if(!latch.await(8,TimeUnit.SECONDS))throw new IOException("test timeout");}catch(InterruptedException e){Thread.currentThread().interrupt();throw new InterruptedIOException();}}
+ static void selectedGroupTest()throws Exception{
+  File dir=Files.createTempDirectory("schedule-groups").toFile();
+  Context context=new Context(dir);
+  LocalDate monday=LocalDate.now(ZoneId.of("Europe/Moscow")).with(DayOfWeek.MONDAY);
+  StringBuilder index=new StringBuilder();
+  Map<String,String> pages=new HashMap<>();
+  for(int i=0;i<5;i++){
+   LocalDate date=monday.plusWeeks(i);
+   String week=base(date);
+   index.append("<a href='").append(week).append("cg.htm'>Неделя</a>");
+   String filename="cg"+(518+i)+".htm";
+   pages.put(week+"cg.htm","<a href='cg557.htm'>3СА2</a><a href='"+filename+"'>2П1,4</a>");
+   pages.put(week+"cg557.htm",group(date,"Физика"));
+   pages.put(week+filename,group(date,"Алгебра "+i).replace("3СА2","2П1,4"));
+  }
+  pages.put(Timetable.SOURCE,index.toString());
+  CachedNetwork.reset(new File(dir,"http"),url->{
+   if(!pages.containsKey(url))throw new IOException("unexpected "+url);
+   return response(pages.get(url));
+  });
+  Repository.refresh(context);
+  check(Repository.read(context,"2П1,4").weeks.isEmpty(),"A new group must start with an empty cache");
+  Repository.Snapshot selected=Repository.refresh(context,"2П1,4",monday,null,null);
+  check(selected.groups.containsAll(Arrays.asList("3СА2","2П1,4")),"Missing discovered groups");
+  CachedNetwork.server=url->{throw new IOException("offline");};
+  Repository.Snapshot offline=Repository.read(context,"2П1,4");
+  check(offline.weeks.size()==5,"All five published weeks must be cached");
+  for(int i=0;i<5;i++){
+   LocalDate date=monday.plusWeeks(i);
+   String subject="Алгебра "+i;
+   check(offline.weeks.stream().anyMatch(w->w.days.containsKey(date) && w.days.get(date).get(0).subject.equals(subject)),
+       "Missing selected group lessons for "+date);
+  }
+  check(Repository.read(context).weeks.stream().anyMatch(w->w.days.containsKey(monday) &&
+      w.days.get(monday).get(0).subject.equals("Физика")),"Original schedule preserved");
+  try{
+   Timetable.parse(Jsoup.parse(group(monday,"Физика")),base(monday)+"cg518.htm","2П1,4");
+   throw new AssertionError("Wrong group accepted");
+  }catch(IllegalArgumentException expected){}
+  System.out.println("PASS: group selection, five published weeks, page identity and isolated offline caches");
+ }
  static void groupTest()throws Exception{
   File dir=Files.createTempDirectory("schedule-concurrency").toFile();Context ctx=new Context(dir);
   LocalDate current=LocalDate.now(ZoneId.of("Europe/Moscow")).with(DayOfWeek.MONDAY),slow=current.plusWeeks(1),selected=current.plusWeeks(2);
@@ -115,5 +156,5 @@ public class RepositoryConcurrencyTest {
    try{release.await();}catch(InterruptedException ignored){/* Simulate a network read that ignores cancellation. */}
   }
  }
- public static void main(String[] args)throws Exception{groupTest();teacherTest();catalogueTest();latestTeacherLoadTest();}
+ public static void main(String[] args)throws Exception{selectedGroupTest();groupTest();teacherTest();catalogueTest();latestTeacherLoadTest();}
 }

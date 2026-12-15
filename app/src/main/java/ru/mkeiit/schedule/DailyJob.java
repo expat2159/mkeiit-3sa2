@@ -17,7 +17,10 @@ public class DailyJob extends JobService {
         executor=Executors.newSingleThreadExecutor();
         running=executor.submit(()->{
             boolean retry=false;
-            try { Repository.refresh(getApplicationContext()); }
+            try {
+                Repository.Snapshot result=Repository.refresh(getApplicationContext(),GroupSettings.selected(this),null,null,null);
+                GroupSettings.saveCatalog(this,result.groups);
+            }
             catch(Exception e) { retry=true; }
             if(!Thread.currentThread().isInterrupted()) jobFinished(params,retry);
             executor.shutdown();

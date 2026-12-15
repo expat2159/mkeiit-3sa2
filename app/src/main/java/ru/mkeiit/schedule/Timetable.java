@@ -8,6 +8,7 @@ import java.util.regex.*;
 import org.jsoup.nodes.*;
 
 public final class Timetable {
+    public static final String DEFAULT_GROUP = "3СА2";
     public static final String SOURCE = "https://mkeiit.ru/?page_id=2699";
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM.uuuu");
     public static class Week implements Serializable {
@@ -51,18 +52,28 @@ public final class Timetable {
             return "https".equals(u.getScheme()) && "mkeiit.ru".equalsIgnoreCase(u.getHost()) && u.getUserInfo()==null && (u.getPort()==-1 || u.getPort()==443);
         } catch(RuntimeException e) { return false; }
     }
-    public static String groupUrl(Document doc) {
+    public static Map<String,String> groups(Document doc) {
+        Map<String,String> links=new LinkedHashMap<>();
         for(Element a:doc.select("a[href]")) {
-            if(a.text().replaceAll("\\s+", "").equalsIgnoreCase("3СА2")) {
-                String url=a.absUrl("href");
-                if(trusted(url)) return url;
-            }
+            String url=a.absUrl("href");
+            String name=a.text().trim();
+            if(!name.isEmpty() && trusted(url) && url.matches("(?i).*/cg[0-9]+\\.htm(?:[?#].*)?"))
+                links.put(name,url);
         }
-        throw new IllegalArgumentException("Группа 3СА2 не найдена на сайте");
+        return links;
+    }
+    public static String groupUrl(Document doc) {
+        String url=groups(doc).get(DEFAULT_GROUP);
+        if(url==null)throw new IllegalArgumentException("Группа "+DEFAULT_GROUP+" не найдена на сайте");
+        return url;
     }
     public static Week parse(Document doc, String url) {
+        return parse(doc,url,DEFAULT_GROUP);
+    }
+    public static Week parse(Document doc, String url, String group) {
         Element heading=doc.selectFirst("h1");
-        if(heading==null || !heading.text().matches(".*\\b3СА2\\b.*")) throw new IllegalArgumentException("Страница другой группы");
+        if(heading==null || !heading.text().replaceFirst("(?iu)^Группа\\s*:\\s*", "").trim().equalsIgnoreCase(group))
+            throw new IllegalArgumentException("Страница другой группы");
         Element table=doc.selectFirst("table.inf");
         if(table==null) throw new IllegalArgumentException("Изменился формат таблицы расписания");
         Week week=new Week(); week.url=url; week.updated="";
