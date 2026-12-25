@@ -13,7 +13,7 @@ public final class AppColors {
         return systemDark;
     }
     public static AppColors palette(boolean dark){
-        return dark?new AppColors(true,0xFF101724,0xFF1B2536,0xFF202E45,0xFFEDF2FC,0xFFB4C0D5,0xFF8EAEFF,0xFF0F1B35)
-            :new AppColors(false,0xFFF4F6FB,0xFFFFFFFF,0xFFE6EFFB,0xFF1C2741,0xFF5E6B84,0xFF325ED7,0xFFFFFFFF);
+        return dark?new AppColors(true,0xFF091E24,0xFF103036,0xFF16433F,0xFFEDF2FC,0xFFB4C0D5,0xFF82E4BF,0xFF08251F)
+            :new AppColors(false,0xFFF1F7F4,0xFFFFFFFF,0xFFDDEFE8,0xFF133531,0xFF5E6B84,0xFF006951,0xFFFFFFFF);
     }
 }

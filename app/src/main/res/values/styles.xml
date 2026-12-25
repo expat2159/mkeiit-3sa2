@@ -1,27 +1,27 @@
 <resources>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#325ED7</item>
-        <item name="android:statusBarColor">#F4F6FB</item>
+        <item name="android:colorAccent">#006951</item>
+        <item name="android:statusBarColor">#F1F7F4</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:navigationBarColor">#F4F6FB</item>
+        <item name="android:navigationBarColor">#F1F7F4</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:windowBackground">#F4F6FB</item>
+        <item name="android:windowBackground">#F1F7F4</item>
     </style>
     <style name="AppThemeDark" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#8EAEFF</item>
+        <item name="android:colorAccent">#82E4BF</item>
         <item name="android:colorControlNormal">#B4C0D5</item>
         <item name="android:colorButtonNormal">#263249</item>
-        <item name="android:colorBackground">#101724</item>
+        <item name="android:colorBackground">#091E24</item>
         <item name="android:textColorPrimary">#EDF2FC</item>
         <item name="android:textColorSecondary">#B4C0D5</item>
-        <item name="android:statusBarColor">#101724</item>
+        <item name="android:statusBarColor">#091E24</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:navigationBarColor">#101724</item>
+        <item name="android:navigationBarColor">#091E24</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:windowBackground">#101724</item>
+        <item name="android:windowBackground">#091E24</item>
     </style>
 </resources>

@@ -88,8 +88,8 @@ public class MainActivity extends Activity {
             return insets.consumeSystemWindowInsets();
         });
         setContentView(root);
-        LinearLayout header=row();
-        groupTitle=text(selectedGroup,19,ink,true);groupTitle.setMaxLines(1);groupTitle.setHorizontallyScrolling(false);groupTitle.setEllipsize(TextUtils.TruncateAt.END);header.addView(groupTitle,new LinearLayout.LayoutParams(0,dp(44),1));
+        LinearLayout header=row();header.setBackground(new WinterHeader());header.setPadding(dp(49),dp(18),dp(6),dp(14));
+        groupTitle=text(selectedGroup,19,0xFFFFFFFF,true);groupTitle.setMaxLines(1);groupTitle.setHorizontallyScrolling(false);groupTitle.setEllipsize(TextUtils.TruncateAt.END);header.addView(groupTitle,new LinearLayout.LayoutParams(0,dp(44),1));
         refresh=action(header,"Обновить",()->update());refresh.setEnabled(!busy);
         action(header,"⋮",()->settings()).setContentDescription("Настройки");root.addView(header);
         status=text("Загрузка…",11,muted,false);status.setMaxLines(2);root.addView(status);
@@ -475,9 +475,9 @@ public class MainActivity extends Activity {
     }
     private void renderTeacherSchedule(){
         Teachers.Entry entry=teacherData.entries.get(selectedTeacherId);Teachers.Schedule schedule=teacherData.schedules.get(selectedTeacherId);
-        LinearLayout header=row();action(header,"‹ К списку",()->backToTeachers());
+        LinearLayout header=row();header.setBackground(new WinterHeader());header.setPadding(dp(49),dp(18),dp(6),dp(14));action(header,"‹ К списку",()->backToTeachers());
         String name=entry!=null?entry.name:schedule!=null && !schedule.weeks.isEmpty()?schedule.weeks.get(0).name:"Преподаватель";
-        TextView title=text(name,17,ink,true);title.setMaxLines(2);header.addView(title,new LinearLayout.LayoutParams(0,dp(44),1));content.addView(header);
+        TextView title=text(name,17,0xFFFFFFFF,true);title.setMaxLines(2);header.addView(title,new LinearLayout.LayoutParams(0,dp(44),1));content.addView(header);
         renderTeacherCalendar(schedule);
         TextView date=text((teacherDay.equals(today())?"Сегодня · ":"")+teacherDay.format(DateTimeFormatter.ofPattern("EEEE, d MMMM",RU)),15,ink,true);content.addView(date,new LinearLayout.LayoutParams(-1,dp(30)));
         Teachers.Week week=Teachers.week(schedule,teacherDay);
@@ -690,7 +690,7 @@ public class MainActivity extends Activity {
     }
     private void renderSettings(Dialog dialog){
         LinearLayout panel=column();panel.setPadding(dp(20),dp(14),dp(20),dp(14));panel.setBackground(background(colors.background,20));
-        LinearLayout heading=row();heading.addView(text("Настройки",21,ink,true),new LinearLayout.LayoutParams(0,dp(48),1));action(heading,"Закрыть",()->dialog.dismiss());panel.addView(heading);
+        LinearLayout heading=row();heading.addView(text("Настройки  ❄",21,ink,true),new LinearLayout.LayoutParams(0,dp(48),1));action(heading,"Закрыть",()->dialog.dismiss());panel.addView(heading);
         LinearLayout groupRow=row();
         groupRow.addView(text("Группа:",16,ink,true));
         LinearLayout.LayoutParams placement=new LinearLayout.LayoutParams(-2,-2);

@@ -6,8 +6,8 @@ android {
         applicationId 'ru.mkeiit.schedule'
         minSdk 31
         targetSdk 35
-        versionCode 34
-        versionName '1.33'
+        versionCode 38
+        versionName '1.34'
     }
     testOptions.unitTests.includeAndroidResources = true
     compileOptions {
