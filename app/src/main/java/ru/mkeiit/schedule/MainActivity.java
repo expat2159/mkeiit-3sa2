@@ -89,7 +89,7 @@ public class MainActivity extends Activity {
         });
         setContentView(root);
         LinearLayout header=row();
-        groupTitle=text(selectedGroup,19,ink,true);header.addView(groupTitle,new LinearLayout.LayoutParams(0,dp(44),1));
+        groupTitle=text(selectedGroup,19,ink,true);groupTitle.setMaxLines(1);groupTitle.setHorizontallyScrolling(false);groupTitle.setEllipsize(TextUtils.TruncateAt.END);header.addView(groupTitle,new LinearLayout.LayoutParams(0,dp(44),1));
         refresh=action(header,"Обновить",()->update());refresh.setEnabled(!busy);
         action(header,"⋮",()->settings()).setContentDescription("Настройки");root.addView(header);
         status=text("Загрузка…",11,muted,false);status.setMaxLines(2);root.addView(status);
@@ -635,25 +635,68 @@ public class MainActivity extends Activity {
         android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();
         dialog.getWindow().setLayout(Math.min(metrics.widthPixels-dp(24),dp(400)),Math.min(metrics.heightPixels-dp(80),dp(540)));
     }
+    private Button groupButton(){
+        Button button=new Button(this);
+        button.setText(selectedGroup);
+        button.setAllCaps(false);
+        button.setLetterSpacing(0);
+        button.setTextSize(16);
+        button.setTextColor(blue);
+        button.setTypeface(null,Typeface.BOLD);
+        button.setMaxLines(1);button.setHorizontallyScrolling(false);
+        button.setEllipsize(TextUtils.TruncateAt.END);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(dp(48));
+        button.setPadding(dp(14),0,dp(10),0);
+        button.setStateListAnimator(null);
+        button.setBackgroundTintList(null);
+        GradientDrawable fill=background(colors.teacherCard,12);
+        fill.setStroke(dp(1),blue);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf((blue & 0x00FFFFFF)|0x33000000),fill,null));
+        AppIcon arrow=new AppIcon(AppIcon.DOWN,blue);
+        arrow.setBounds(0,0,dp(18),dp(18));
+        button.setCompoundDrawablesRelative(null,null,arrow,null);
+        button.setCompoundDrawablePadding(dp(6));
+        button.setOnClickListener(v->showGroups(button));
+        return button;
+    }
+    private void showGroups(Button button){
+        List<String> names=GroupSettings.options(this);
+        ListPopupWindow popup=new ListPopupWindow(this);
+        popup.setAnchorView(button);
+        popup.setModal(true);
+        popup.setBackgroundDrawable(background(colors.surface,12));
+        popup.setWidth(Math.min(((View)button.getParent()).getWidth(),Math.max(dp(180),button.getWidth())));
+        popup.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,names){
+            @Override public View getView(int position,View recycled,ViewGroup parent){
+                String name=getItem(position);
+                boolean current=selectedGroup.equals(name);
+                TextView item=text(name,16,current?blue:ink,current);
+                item.setMinHeight(dp(48));
+                item.setPadding(dp(14),dp(8),dp(14),dp(8));
+                if(current)item.setBackground(background(colors.teacherCard,10));
+                return item;
+            }
+        });
+        popup.setOnItemClickListener((parent,view,position,id)->{
+            popup.dismiss();
+            selectGroup(names.get(position));
+            button.setText(selectedGroup);
+        });
+        popup.show();
+        popup.setSelection(names.indexOf(selectedGroup));
+    }
     private void renderSettings(Dialog dialog){
         LinearLayout panel=column();panel.setPadding(dp(20),dp(14),dp(20),dp(14));panel.setBackground(background(colors.background,20));
         LinearLayout heading=row();heading.addView(text("Настройки",21,ink,true),new LinearLayout.LayoutParams(0,dp(48),1));action(heading,"Закрыть",()->dialog.dismiss());panel.addView(heading);
         LinearLayout groupRow=row();
-        groupRow.addView(text("Группа",16,ink,true),new LinearLayout.LayoutParams(0,dp(48),1));
-        List<String> names=GroupSettings.options(this);
-        Spinner selector=new Spinner(this,Spinner.MODE_DROPDOWN);
-        selector.setContentDescription("Выбор группы");
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,names);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        selector.setAdapter(adapter);
-        selector.setSelection(names.indexOf(selectedGroup),false);
-        selector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
-                if(parent.isAttachedToWindow())selectGroup(names.get(position));
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent){}
-        });
-        groupRow.addView(selector,new LinearLayout.LayoutParams(0,dp(48),2));
+        groupRow.addView(text("Группа:",16,ink,true));
+        LinearLayout.LayoutParams placement=new LinearLayout.LayoutParams(-2,-2);
+        placement.setMarginStart(dp(12));
+        groupRow.addView(groupButton(),placement);
+        groupRow.setPadding(0,dp(4),0,dp(8));
         panel.addView(groupRow);
         panel.addView(text("Тема",16,ink,true));
         RadioGroup choices=new RadioGroup(this);choices.setOrientation(1);

@@ -14,6 +14,7 @@ p.add_argument('--unsigned', action='store_true', help='Stop at build/aligned.ap
 args=p.parse_args()
 root=Path(__file__).resolve().parent
 gradle=(root/'app/build.gradle').read_text()
+min_sdk=re.search(r'^\s*minSdk\s+(\d+)',gradle,re.M)[1]
 version_code=re.search(r'^\s*versionCode\s+(\d+)',gradle,re.M)[1]
 version_name=re.search(r"^\s*versionName\s+'([^']+)'",gradle,re.M)[1]
 sdk=Path(args.sdk).resolve()
@@ -35,10 +36,10 @@ run(tools/'aapt2','compile','--dir',root/'app/src/main/res','-o',build/'resource
 manifest=build/'AndroidManifest.xml'
 manifest.write_text((root/'app/src/main/AndroidManifest.xml').read_text().replace('<manifest ', '<manifest package="ru.mkeiit.schedule" ',1))
 run(tools/'aapt2','link','-o',build/'base.apk','-I',android,'--manifest',manifest,
-    '-A',root/'app/src/main/assets','--version-code',version_code,'--version-name',version_name,'--min-sdk-version','26','--target-sdk-version','35',build/'resources.zip')
+    '-A',root/'app/src/main/assets','--version-code',version_code,'--version-name',version_name,'--min-sdk-version',min_sdk,'--target-sdk-version','35',build/'resources.zip')
 with zipfile.ZipFile(build/'classes.jar','w') as jar:
     for f in sorted(classes.rglob('*.class')): jar.write(f,f.relative_to(classes))
-run(tools/'d8','--lib',android,'--min-api','26','--output',build,build/'classes.jar',root/'app/libs/jsoup-1.18.3.jar')
+run(tools/'d8','--lib',android,'--min-api',min_sdk,'--output',build,build/'classes.jar',root/'app/libs/jsoup-1.18.3.jar')
 with zipfile.ZipFile(build/'base.apk','a',zipfile.ZIP_DEFLATED) as apk:
     for f in build.glob('classes*.dex'): apk.write(f,f.name)
 run(tools/'zipalign','-f','4',build/'base.apk',build/'aligned.apk')

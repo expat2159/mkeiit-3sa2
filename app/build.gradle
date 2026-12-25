@@ -4,14 +4,19 @@ android {
     compileSdk 35
     defaultConfig {
         applicationId 'ru.mkeiit.schedule'
-        minSdk 26
+        minSdk 31
         targetSdk 35
-        versionCode 33
-        versionName '1.32'
+        versionCode 34
+        versionName '1.33'
     }
+    testOptions.unitTests.includeAndroidResources = true
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
     }
 }
-dependencies { implementation files('libs/jsoup-1.18.3.jar') }
+dependencies {
+    implementation files('libs/jsoup-1.18.3.jar')
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}

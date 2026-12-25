@@ -15,6 +15,8 @@ public class AppColorsTest {
             check(contrast(colors.text,colors.background)>=4.5,"Readable primary text on page");
             check(contrast(colors.text,colors.surface)>=4.5,"Readable primary text on cards");
             check(contrast(colors.text,colors.teacherCard)>=4.5,"Readable teacher names");
+            check(colors.teacherCard!=colors.background && contrast(colors.accent,colors.teacherCard)>=4.5,"Group selector label and arrow");
+            check(contrast(colors.accent,colors.background)>=3,"Group selector outline");
             check(contrast(colors.muted,colors.background)>=4.5,"Readable secondary text");
             check(contrast(colors.accent,colors.surface)>=4.5,"Readable links and buttons");
             check(contrast(colors.onAccent,colors.accent)>=4.5,"Readable selected tab and calendar date");

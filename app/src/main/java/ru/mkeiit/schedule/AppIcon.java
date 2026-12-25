@@ -6,7 +6,7 @@ import android.graphics.drawable.Drawable;
 
 /** Small outline icons, drawn consistently across Android and EMUI fonts. */
 public final class AppIcon extends Drawable {
-    public static final int REFRESH=0,SETTINGS=1,CLOSE=2,LEFT=3,RIGHT=4,CALENDAR=5;
+    public static final int REFRESH=0,SETTINGS=1,CLOSE=2,LEFT=3,RIGHT=4,CALENDAR=5,DOWN=6;
     private final int kind,color;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private ColorStateList tint;
@@ -27,6 +27,8 @@ public final class AppIcon extends Drawable {
                 path.moveTo(14,6);path.lineTo(8,12);path.lineTo(14,18);canvas.drawPath(path,paint);break;
             case RIGHT:
                 path.moveTo(10,6);path.lineTo(16,12);path.lineTo(10,18);canvas.drawPath(path,paint);break;
+            case DOWN:
+                path.moveTo(6,9);path.lineTo(12,15);path.lineTo(18,9);canvas.drawPath(path,paint);break;
             case CALENDAR:
                 canvas.drawRoundRect(4,5,20,21,3,3,paint);canvas.drawLine(4,10,20,10,paint);canvas.drawLine(8,3,8,7,paint);canvas.drawLine(16,3,16,7,paint);canvas.drawCircle(12,15,1,paint);break;
         }
