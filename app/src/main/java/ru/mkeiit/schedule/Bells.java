@@ -10,6 +10,7 @@ public final class Bells {
         private static final long serialVersionUID=1L;
         public String title, url, fingerprint;
         public byte[] bytes;
+        public int size;
         public long checked;
     }
     public static class Source {

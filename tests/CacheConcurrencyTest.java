@@ -37,6 +37,22 @@ public class CacheConcurrencyTest {
             firstRelease.countDown();first.get();
             if(!new String(second.get().bytes,"UTF-8").equals("saved"))throw new AssertionError("same URL cache corrupted");
         }finally{firstRelease.countDown();samePool.shutdownNow();}
+        CountDownLatch started=new CountDownLatch(1),finish=new CountDownLatch(1);
+        java.io.File directory=Files.createTempDirectory("cache-clear-in-flight").toFile();
+        ConditionalHttpCache clearing=new ConditionalHttpCache(directory,(url,headers,limit)->{
+            started.countDown();
+            try{if(!finish.await(3,TimeUnit.SECONDS))throw new java.io.IOException("timeout");}
+            catch(InterruptedException e){throw new java.io.IOException(e);}
+            return new ConditionalHttpCache.Response(200,new byte[]{1,2});
+        });
+        ExecutorService loading=Executors.newSingleThreadExecutor();
+        try{
+            Future<ConditionalHttpCache.Resource> job=loading.submit(()->clearing.get("test",100));
+            if(!started.await(2,TimeUnit.SECONDS))throw new AssertionError("request never started");
+            clearing.clear();finish.countDown();
+            if(job.get(2,TimeUnit.SECONDS).bytes.length!=2 || directory.list().length!=0)
+                throw new AssertionError("an earlier request repopulated a cleared cache");
+        }finally{finish.countDown();loading.shutdownNow();}
         System.out.println("PASS: independent URLs overlap; requests for one URL remain serialized");
     }
 }

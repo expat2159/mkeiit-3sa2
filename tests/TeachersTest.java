@@ -43,6 +43,27 @@ public class TeachersTest {
         Teachers.Week mixed=Teachers.parse(Jsoup.parse(html),ROOT+CURRENT+"/cp99.htm","Тест Т.Т.");
         check(mixed.days.get(wednesday).size()==3,"Preserve simultaneous cells and vertically merged lesson");
         check(mixed.days.get(wednesday).get(2).number==2,"Merged lesson applies to both pair numbers");
+        String spans="<h1>Преподаватель: Тест Т.Т.</h1><table class=inf>"
+            +"<tr><td rowspan=2>21.10.2026</td><td>1</td><td rowspan=2 colspan=2>Семинар</td>"
+            +"<td colspan=2>Семинар</td></tr><tr><td>2</td><td colspan=2> </td></tr>"
+            +"<tr><td>22.10.2026</td><td>3</td><td colspan=4><span class=z3>A</span><span class=z3>B</span></td></tr></table>";
+        Teachers.Week joined=Teachers.parse(Jsoup.parse(spans),ROOT+CURRENT+"/cp99.htm","Тест Т.Т.");
+        List<Teachers.Lesson> lessons=joined.days.get(wednesday);
+        check(lessons.size()==3 && lessons.get(2).number==2 && lessons.get(2).subject.equals("Семинар"),
+            "Equal neighboring cells are distinct, each colspan counts once per row");
+        check(joined.days.get(wednesday.plusDays(1)).get(0).subject.equals("A B"),"Keep all subject labels on the next date");
+        String links="<h1>Список преподавателей</h1><table class=inf><tr><td>"
+            +"<a href='cp1.htm'>А</a><a href='cp2.htm'>Б</a><a href='../other/cp3.htm?rev=1#v'>В</a>"
+            +"<a href='//elsewhere.invalid/cp4.htm'>Г</a><a href='cp5.htm'>Д</a></td></tr></table>";
+        Document relative=Jsoup.parse(links,ROOT+CURRENT+"/cp.htm?rev=2");
+        relative.selectFirst("[href=cp5.htm]").setBaseUri(ROOT+NEXT+"/cp.htm");
+        List<Teachers.Entry> resolved=Teachers.entries(relative,monday);
+        check(resolved.size()==4 && resolved.get(1).urls.get(monday).equals(ROOT+CURRENT+"/cp2.htm")
+            && resolved.get(2).urls.get(monday).equals(ROOT+"other/cp3.htm?rev=1#v")
+            && resolved.get(3).urls.get(monday).equals(ROOT+NEXT+"/cp5.htm"),"Relative paths and element-specific base URLs");
+        check(Teachers.entries(Jsoup.parse("<base href='https://elsewhere.invalid/'>"
+            +links.replace("cp5.htm",ROOT+NEXT+"/cp5.htm"),ROOT+CURRENT+"/cp.htm"),monday).size()==1,
+            "An untrusted base cannot turn a relative link into a trusted one");
         System.out.println("PASS: full teacher catalogue, two real teachers and weeks, groups/subjects/rooms, merged cells, parallel lessons, empty days, offline cache and page identity");
     }
 }

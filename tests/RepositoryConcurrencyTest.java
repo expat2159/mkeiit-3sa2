@@ -75,15 +75,28 @@ public class RepositoryConcurrencyTest {
   });
   ExecutorService pool=Executors.newFixedThreadPool(3);
   try{
-   long start=System.nanoTime();Future<Repository.Snapshot> first=pool.submit(()->Repository.refresh(ctx,selected,s->{events.add(s);if(s.weeks.stream().anyMatch(w->w.days.containsKey(selected)))priorityReady.countDown();},null));
+   CountDownLatch bellsReady=new CountDownLatch(1),catalogueReady=new CountDownLatch(1);
+   long start=System.nanoTime();Future<Repository.Snapshot> first=pool.submit(()->Repository.refresh(ctx,selected,s->{
+    events.add(s);
+    if(s.weeks.stream().anyMatch(w->w.days.containsKey(selected)))priorityReady.countDown();
+    if(s.bells!=null)bellsReady.countDown();
+   },teachers->{if(teachers.entries.containsKey("cp1.htm"))catalogueReady.countDown();}));
    check(slowEntered.await(2,TimeUnit.SECONDS),"slow week did not start");
    check(priorityReady.await(2,TimeUnit.SECONDS),"selected week should appear before slow week");
    long earlyMs=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);
+   check(bellsReady.await(2,TimeUnit.SECONDS),"completed bells blocked by a slow group");
+   check(catalogueReady.await(2,TimeUnit.SECONDS),"catalogue blocked by a slow group after all index pages arrived");
+   check(Repository.read(ctx).bells!=null && TeacherRepository.read(ctx).entries.size()==1,"published before durable save");
+   System.out.println("PASS: bells and catalogue saved and visible while one group is still blocked");
    check(!first.isDone(),"refresh should still be waiting for slow week");
    Future<Repository.Snapshot> read=pool.submit(()->Repository.read(ctx));check(read.get(500,TimeUnit.MILLISECONDS).weeks.stream().anyMatch(w->w.days.containsKey(selected)),"reading cache must not wait for the network");
-   CountDownLatch secondCallback=new CountDownLatch(1);Future<Repository.Snapshot> second=pool.submit(()->Repository.refresh(ctx,current,s->secondCallback.countDown(),null));
-   check(!secondCallback.await(200,TimeUnit.MILLISECONDS),"concurrent refreshes must serialize commits");
-   release.countDown();Repository.Snapshot finalState=first.get(5,TimeUnit.SECONDS);second.get(5,TimeUnit.SECONDS);
+   // A second subscriber may receive the current week while the first one is still loading.
+   // Check shared work directly instead of assuming a particular callback order.
+   Future<Repository.Snapshot> second=pool.submit(()->Repository.refresh(ctx,current,s->{},null));
+   try{second.get(200,TimeUnit.MILLISECONDS);throw new AssertionError("second refresh returned before the blocked request");}
+   catch(TimeoutException expected){}
+   release.countDown();Repository.Snapshot finalState=first.get(5,TimeUnit.SECONDS);
+   check(second.get(5,TimeUnit.SECONDS)==finalState && starts.size()==weeks.size(),"overlapping checks must share requests and final state");
    check(finalState.weeks.stream().anyMatch(w->w.days.containsKey(slow)&&w.days.get(slow).get(0).subject.equals("Старая пара")),"failed future week must retain old data");
    check(finalState.syncMessage.contains("Не всё удалось проверить"),"partial error should be reported");
    check(finalState.weeks.stream().anyMatch(w->w.days.containsKey(current)),"current week missing");
@@ -118,6 +131,41 @@ public class RepositoryConcurrencyTest {
    TeacherRepository.RefreshResult partial=TeacherRepository.refreshVisited(ctx);Teachers.State after=TeacherRepository.read(ctx);
    check(partial.failed==1 && after.schedules.containsKey("cp2.htm") && after.errors.containsKey("cp2.htm"),"teacher failure must preserve old schedule and report error");
    System.out.println("PASS: fast teacher visible in "+earlyMs+"ms before slow teacher; concurrent visits and schedules preserved");
+  }finally{release.countDown();pool.shutdownNow();}
+ }
+ static void teacherProgressTest()throws Exception{
+  File dir=Files.createTempDirectory("teacher-burst").toFile();
+  Context ctx=new Context(dir);LocalDate date=LocalDate.of(2026,10,19);
+  Teachers.State seed=new Teachers.State();
+  for(int i=1;i<=3;i++){
+   Teachers.Entry e=new Teachers.Entry();e.id="cp"+i+".htm";e.name="Учитель "+i;
+   e.urls.put(date,base(date)+e.id);seed.entries.put(e.id,e);seed.visited.add(e.id);
+  }
+  serialize(dir,"teachers.bin",seed);
+  CountDownLatch first=new CountDownLatch(1),second=new CountDownLatch(1),release=new CountDownLatch(1);
+  List<Teachers.State> events=new CopyOnWriteArrayList<>();
+  CachedNetwork.reset(new File(dir,"http"),url->{
+   if(url.endsWith("cp2.htm"))waitOn(first);
+   if(url.endsWith("cp3.htm"))waitOn(release);
+   String id=url.substring(url.lastIndexOf('/')+1);
+   return response(teacher(date,seed.entries.get(id).name));
+  });
+  ExecutorService pool=Executors.newSingleThreadExecutor();
+  try{
+   Future<TeacherRepository.RefreshResult> work=pool.submit(()->TeacherRepository.refreshVisited(ctx,state->{
+    events.add(state);
+    if(state.schedules.containsKey("cp1.htm"))first.countDown();
+    if(state.schedules.containsKey("cp2.htm"))second.countDown();
+   }));
+   check(first.await(3,TimeUnit.SECONDS),"initial change was held back");
+   check(second.await(3,TimeUnit.SECONDS),"second change was held up by a slow remaining teacher");
+   check(!work.isDone(),"slow teacher completed without release");
+   release.countDown();
+   TeacherRepository.RefreshResult result=work.get(5,TimeUnit.SECONDS);
+   check(result.changed==3 && result.failed==0,"not all changed teachers counted");
+   check(events.get(0).schedules.size()==1,"earlier publication mutated");
+   check(events.get(events.size()-1).schedules.size()==3,"final publication missing teacher");
+   System.out.println("PASS: timely first, pending and final teacher results with a blocked last request");
   }finally{release.countDown();pool.shutdownNow();}
  }
  static void catalogueTest()throws Exception{
@@ -156,5 +204,5 @@ public class RepositoryConcurrencyTest {
    try{release.await();}catch(InterruptedException ignored){/* Simulate a network read that ignores cancellation. */}
   }
  }
- public static void main(String[] args)throws Exception{selectedGroupTest();groupTest();teacherTest();catalogueTest();latestTeacherLoadTest();}
+ public static void main(String[] args)throws Exception{selectedGroupTest();groupTest();teacherTest();teacherProgressTest();catalogueTest();latestTeacherLoadTest();}
 }

@@ -28,6 +28,18 @@ final class GroupSettings {
         return names;
     }
     static void saveCatalog(Context context,Set<String> names){
-        if(!names.isEmpty())prefs(context).edit().putString("catalog",String.join("\n",names)).apply();
+        if(names.isEmpty())return;
+        String catalog=String.join("\n",names);
+        SharedPreferences store=prefs(context);
+        if(!catalog.equals(store.getString("catalog",null)))store.edit().putString("catalog",catalog).apply();
+    }
+    static synchronized void saveCatalog(Context context,Repository.Snapshot snapshot){
+        if(snapshot.groups.isEmpty())return;
+        if(snapshot.groupsComplete)saveCatalog(context,snapshot.groups);
+        else{
+            Set<String> combined=new LinkedHashSet<>(options(context));
+            combined.addAll(snapshot.groups);
+            saveCatalog(context,combined);
+        }
     }
 }

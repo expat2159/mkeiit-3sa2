@@ -41,6 +41,20 @@ public class ParserTest {
         try { Timetable.parse(Jsoup.parse("<h1>Группа: 3СА1</h1><table class=inf></table>"),base); }
         catch(IllegalArgumentException e) { rejected=true; }
         check(rejected,"Do not cache another group");
+        Map<String,String> examples=Timetable.groups(Jsoup.parse("<a href='cg1.htm'>А</a><a href='cg2.htm'>Б</a>"
+            +"<a href='/other/cg3.htm?x=3'>В</a><a href='//elsewhere.invalid/cg4.htm'>Г</a>"
+            +"<a href='CG5.HTM'>Д</a><a href='cg6.htm#name'>Е</a>",base+"cg.htm"));
+        check(examples.size()==5 && examples.get("Б").equals(base+"cg2.htm")
+            && examples.get("В").equals("https://mkeiit.ru/other/cg3.htm?x=3")
+            && examples.get("Д").equals(base+"CG5.HTM") && examples.get("Е").equals(base+"cg6.htm#name"),
+            "Resolve ordinary and exceptional group links with the original base and origin rules");
+        Timetable.Week mixed=Timetable.parse(Jsoup.parse("<h1>Группа: 3СА2</h1><table class=inf>"
+            +"<tr><th>Дата</th><th>Пара</th></tr><tr><td rowspan=2>21.10.2026</td><td>1</td>"
+            +"<td colspan=2>Семинар</td></tr><tr><td>2</td><td>&nbsp;</td><td>"
+            +"<b class=z1>Предмет</b><i class=z2>201</i><i class=z2>202</i></td></tr></table>"),base);
+        List<Timetable.Lesson> day=mixed.days.get(LocalDate.of(2026,10,21));
+        check(day.size()==2 && day.get(0).subject.equals("Семинар") && day.get(1).subgroup==2
+            && day.get(1).room.equals("201 202"),"Unstyled lessons, empty subgroup and multiple rooms");
         System.out.println("PASS: real site discovery, charset, 2 weeks, dates, empty cells, subgroups, teachers, rooms, source validation");
     }
 }

@@ -13,7 +13,18 @@ final class WinterHeader extends Drawable {
             branch.lineTo(x+radius,top+h*.54f);branch.close();c.drawPath(branch,p);
         }
     }
-    public void draw(Canvas c){
+    private Picture scene;
+    @Override protected void onBoundsChange(Rect bounds){
+        scene=null;
+        if(bounds.isEmpty())return;
+        scene=new Picture();
+        record(scene.beginRecording(bounds.width(),bounds.height()));
+        scene.endRecording();
+    }
+    @Override public void draw(Canvas canvas){
+        if(scene!=null)canvas.drawPicture(scene);
+    }
+    private void record(Canvas c){
         int saved=c.save();
         float scale=getBounds().height()/80f,w=getBounds().width()/scale;
         c.scale(scale,scale);
@@ -41,10 +52,13 @@ final class WinterHeader extends Drawable {
             if(i==0)star.moveTo(x,y);else star.lineTo(x,y);
         }
         star.close();p.setColor(0xffffd477);c.drawPath(star,p);
+        Path wire=new Path();
         for(int i=0;i<w;i++){
             float y=3+9*(float)Math.abs(Math.sin(i*Math.PI/90));
-            p.setColor(0xff091f2f);c.drawCircle(i,y,.8f,p);
+            if(i==0)wire.moveTo(i,y);else wire.lineTo(i,y);
         }
+        p.setColor(0xff091f2f);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.6f);
+        c.drawPath(wire,p);p.setStyle(Paint.Style.FILL);
         for(int i=9;i<w;i+=15){
             float y=6+9*(float)Math.abs(Math.sin(i*Math.PI/90));
             int color=lights[(i/15)%4];

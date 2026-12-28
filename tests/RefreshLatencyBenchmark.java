@@ -29,17 +29,26 @@ public class RefreshLatencyBenchmark {
    if(url.endsWith("cp.htm"))return response("<h1>Список преподавателей</h1><table class=inf><tr><td><a href='cp1.htm'>Первый П.П.</a></td></tr></table>");
    throw new IOException("unknown "+url);
   });
-  long start=System.nanoTime();long[] selectedAt={-1};Consumer<Repository.Snapshot> progress=s->{if(selectedAt[0]<0 && s.weeks.stream().anyMatch(w->w.days.containsKey(selected)))selectedAt[0]=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);};
-  try{java.lang.reflect.Method m=Repository.class.getMethod("refresh",Context.class,LocalDate.class,Consumer.class,Consumer.class);m.invoke(null,ctx,selected,progress,null);}
+  long start=System.nanoTime();long[] selectedAt={-1},bellsAt={-1},teachersAt={-1};
+  Consumer<Repository.Snapshot> progress=s->{
+   long ms=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);
+   if(bellsAt[0]<0 && s.bells!=null)bellsAt[0]=ms;
+   if(selectedAt[0]<0 && s.weeks.stream().anyMatch(w->w.days.containsKey(selected)))selectedAt[0]=ms;
+  };
+  Consumer<Teachers.State> catalogue=s->{
+   if(teachersAt[0]<0 && !s.entries.isEmpty())teachersAt[0]=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);
+  };
+  try{java.lang.reflect.Method m=Repository.class.getMethod("refresh",Context.class,LocalDate.class,Consumer.class,Consumer.class);m.invoke(null,ctx,selected,progress,catalogue);}
   catch(NoSuchMethodException e){Repository.refresh(ctx,progress);}
   if(selectedAt[0]<0)throw new AssertionError("selected week not shown");
   System.out.println("Selected week visible after "+selectedAt[0]+"ms; full refresh "+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+"ms (simulated 1000ms slow file)");
-  android.util.AtomicFile.scheduleWrites.set(0);
+  System.out.println("Bells visible after "+bellsAt[0]+"ms, catalogue after "+teachersAt[0]+"ms");
+  Rows.weeks.set(0);
   int[] events={0};
   Repository.Snapshot unchanged=Repository.refresh(ctx,selected,s->events[0]++,null);
-  int writes=android.util.AtomicFile.scheduleWrites.get();
-  System.out.println("Unchanged refresh: "+writes+" schedule writes, "+events[0]+" intermediate UI callbacks");
-  if(args.length==0 && (writes!=1 || events[0]!=0 || unchanged.weeks.size()!=weeks.size() || !"Изменений нет".equals(unchanged.syncMessage)))
+  long writes=Rows.weeks.get();
+  System.out.println("Unchanged refresh: "+writes+" week payload writes, "+events[0]+" intermediate UI callbacks");
+  if(args.length==0 && (writes!=0 || events[0]!=0 || unchanged.weeks.size()!=weeks.size() || !"Изменений нет".equals(unchanged.syncMessage)))
    throw new AssertionError("unchanged refresh should only persist the final check, with all weeks retained");
  }
 }

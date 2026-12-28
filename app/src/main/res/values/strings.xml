@@ -1,0 +1,5 @@
+<resources>
+    <string name="downloaded_percent">Загружено: %1$d%%</string>
+    <string name="check_daily">%1$s · ежедневно</string>
+    <string name="check_stale">%1$s · данные старше суток</string>
+</resources>
